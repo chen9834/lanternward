@@ -346,7 +346,9 @@ function resetGame() {
 
 function stepPlayer(dt) {
   const fwd = [Math.sin(camYaw), Math.cos(camYaw)];
-  const right = [Math.cos(camYaw), -Math.sin(camYaw)];
+  // Screen-right in world xz: lookAt's x axis is up x (eye-target)
+  // = (-cos, sin). The mirrored (cos, -sin) made D strafe screen-left.
+  const right = [-Math.cos(camYaw), Math.sin(camYaw)];
   let ix = 0, iz = 0;
   if (keys.KeyW || keys.ArrowUp) { ix += fwd[0]; iz += fwd[1]; }
   if (keys.KeyS || keys.ArrowDown) { ix -= fwd[0]; iz -= fwd[1]; }
