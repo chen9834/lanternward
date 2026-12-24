@@ -144,13 +144,13 @@ function terrainColor(x, z, h) {
   const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
   const patch = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(z * 0.06) * 2.2)
     * Math.cos(z * 0.038 - x * 0.02);
-  let color = mixc(hex(0x2a4a72), hex(0x38657a), patch);       // deep indigo meadow
+  let color = mixc(hex(0x2e4f76), hex(0x365f7c), patch * 0.55); // deep indigo meadow, soft patches
   color = mixc(color, hex(0x40598c), (h - 14) / 24);            // cold high ground
   color = mixc(color, hex(0x5d6a86), (slope - 1.1) / 2.4);       // exposed rock
   color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
   if (h < 15) color = mixc(color, hex(0x7a6f58), (13 - riverDist) / 13 * 0.5); // sand bank
-  const fleck = 0.94 + 0.10 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
+  const fleck = 0.97 + 0.05 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
   return color.map((v) => v * fleck);
 }
 
@@ -256,8 +256,10 @@ function buildTower(mb, tower, lit) {
     const rr = 6.5 + cragRand() * 3.5;
     const rx = x + Math.cos(ang) * rr, rz = z + Math.sin(ang) * rr;
     colliderSink.push({ x: rx, z: rz, r: 1.3 });
-    mb.cone(rx, terrainHeight(rx, rz) - 0.4, rz, 1.6 + cragRand() * 1.6,
-      2.6 + cragRand() * 3.2, C.rock, 0, 6);
+    const cs = 1.3 + cragRand() * 1.3;
+    mb.sphere(rx, terrainHeight(rx, rz) + cs * 0.25, rz, cs, C.rock, 0, -1, 0.68);
+    mb.sphere(rx + cs * 0.55, terrainHeight(rx, rz) + cs * 0.12, rz + cs * 0.3,
+      cs * 0.62, C.stoneDark, 0, -1, 0.6);
   }
   // Beacon brazier: stone bowl, fire cone, light column when lit.
   mb.box(x, y + 0.5, z, 3.4, 1.0, 3.4, C.stoneDark, 0, 0.2);
@@ -328,8 +330,22 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
       const wz = z - off * sin + sideSign * (d / 2 + 0.07) * cos;
       mb.box(wx, y + h * 0.55, wz, 0.95, 1.15, 0.12,
         windowsLit ? C.window : hex(0x39435c), windowsLit ? 1.05 : 0, yaw);
+      mb.box(wx, y + h * 0.55, wz, 0.1, 1.15, 0.16, C.timber, 0, yaw);
+      mb.box(wx, y + h * 0.55, wz, 0.95, 0.1, 0.16, C.timber, 0, yaw);
     }
   }
+  // Door with timber frame + stone step on the front wall.
+  const doorX = x + (d / 2 + 0.08) * sin, doorZ = z + (d / 2 + 0.08) * cos;
+  mb.box(doorX, y + 1.05 * scale, doorZ, 1.15 * scale, 2.1 * scale, 0.14,
+    hex(0x6a4630), 0, yaw);
+  mb.box(doorX, y + 2.2 * scale, doorZ, 1.45 * scale, 0.22 * scale, 0.2,
+    C.timber, 0, yaw);
+  const stepX = x + (d / 2 + 0.85) * sin, stepZ = z + (d / 2 + 0.85) * cos;
+  mb.box(stepX, terrainHeight(stepX, stepZ) + 0.18, stepZ,
+    1.7 * scale, 0.36, 1.1 * scale, C.rock, 0, yaw);
+  // Roof ridge beam so the roof sits as a built structure, not a shell.
+  mb.box(x, y + h + 2.0 * scale, z, w + 1.7, 0.26 * scale, 0.34 * scale,
+    C.timber, 0, yaw);
   const [chx, chz] = [x + w * 0.3 * cos, z - w * 0.3 * sin];
   mb.box(chx, y + h + 1.5 * scale, chz, 0.55, 1.7, 0.55, C.rock, 0, yaw);
   // Smoke is a soft point sprite in the renderer (v5), never floating cubes.
@@ -469,10 +485,11 @@ function buildNature(mb) {
     const z = seededRange(rand, -126, 126);
     const h = terrainHeight(x, z);
     if (h < 6) continue;
+    if ([...TOWERS, ...VILLAGES, ...LAMPS].some(
+      (p) => Math.hypot(x - p.x, z - p.z) < 16)) continue; // never pierce houses
     const s = 0.6 + rand() * 2.0;
     if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
-    mb.cone(x, h - 0.2, z, s, s * (0.7 + rand() * 0.7),
-      rand() > 0.6 ? C.rock : C.stoneDark, 0, 6);
+    mb.sphere(x, h + s * 0.22, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
   }
   for (let i = 0; i < 820; i++) {  // bushes and grass tufts
     const x = seededRange(rand, -196, 196);
@@ -532,6 +549,19 @@ function buildForeground(mb) {
     colliderSink.push({ x, z, r: 0.55 * s + 0.15 });
     buildPine(mb, x, h, z, s, true);
   }
+  // Spawn composition: framing pines, boulders and a lit stone lamp so
+  // the first frame already reads route -> village -> tower depth.
+  for (const [x, z, s] of [[-154, 44, 1.3], [-136, 66, 1.15], [-158, 62, 1.0]]) {
+    const h = terrainHeight(x, z);
+    colliderSink.push({ x, z, r: 0.55 * s + 0.15 });
+    buildPine(mb, x, h, z, s, true);
+  }
+  for (const [x, z, s] of [[-138, 48, 1.1], [-152, 58, 0.9], [-141, 63, 0.7]]) {
+    const h = terrainHeight(x, z);
+    colliderSink.push({ x, z, r: s * 0.9 });
+    mb.sphere(x, h + s * 0.3, z, s, C.rock, 0, -1, 0.7);
+  }
+  buildLamp(mb, { x: -140.5, z: 51 }, true);
   // Two bridge-head stone lamps framing the village shot.
   buildLamp(mb, { x: -16.5, z: 27.5 }, true);
   buildLamp(mb, { x: 5.5, z: 12.5 }, true);
