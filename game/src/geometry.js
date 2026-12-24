@@ -440,7 +440,7 @@ function buildPine(mb, x, h, z, s, dark = false) {
 function buildNature(mb) {
   const rand = mulberry32(WORLD_SEED);
   let pines = 0;
-  for (let i = 0; i < 1600 && pines < 420; i++) {
+  for (let i = 0; i < 2200 && pines < 500; i++) {
     const x = seededRange(rand, -198, 198);
     const z = seededRange(rand, -128, 128);
     const h = terrainHeight(x, z);
@@ -474,7 +474,7 @@ function buildNature(mb) {
     mb.cone(x, h - 0.2, z, s, s * (0.7 + rand() * 0.7),
       rand() > 0.6 ? C.rock : C.stoneDark, 0, 6);
   }
-  for (let i = 0; i < 520; i++) {  // bushes and grass tufts
+  for (let i = 0; i < 820; i++) {  // bushes and grass tufts
     const x = seededRange(rand, -196, 196);
     const z = seededRange(rand, -126, 126);
     const h = terrainHeight(x, z);

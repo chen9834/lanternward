@@ -156,7 +156,14 @@ void main() {
     fragColor = vec4(base * (0.55 + vGlow), uAlpha);
     return;
   }
-  fragColor = vec4(color * 1.16 + vec3(0.014, 0.018, 0.032), uAlpha);
+  // Colour grade: gentle saturation + split-tone (cool shadows, warm
+  // highlights) for a polished dusk look, then the brightness lift.
+  vec3 graded = color * 1.16 + vec3(0.014, 0.018, 0.032);
+  float lum = dot(graded, vec3(0.299, 0.587, 0.114));
+  graded = mix(vec3(lum), graded, 1.14);
+  graded += mix(vec3(-0.012, 0.004, 0.030), vec3(0.030, 0.012, -0.018),
+    smoothstep(0.12, 0.75, lum));
+  fragColor = vec4(graded, uAlpha);
 }`;
 
 export const SKY_VERT = `#version 300 es

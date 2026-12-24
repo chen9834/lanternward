@@ -70,6 +70,14 @@ function drawMinimap(ctx, state, px, pz, view) {
       ctx.beginPath(); ctx.arc(mapX(58), mapY(-38), 3.4, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // Pulsing ring on the current objective.
+  if (view && view.target) {
+    const pr = 7 + Math.sin((view.time || 0) * 4) * 2.2;
+    ctx.beginPath(); ctx.arc(mapX(view.target.x), mapY(view.target.z), pr, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffd98a'; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(mapX(view.target.x), mapY(view.target.z), 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff0b3'; ctx.fill();
+  }
   // Player arrow.
   ctx.save();
   ctx.translate(mapX(px), mapY(pz));
@@ -83,13 +91,24 @@ function drawMinimap(ctx, state, px, pz, view) {
   ctx.strokeStyle = GOLD; ctx.lineWidth = 2.4; ctx.stroke();
 }
 
-function drawTaskCard(ctx, w, title, sub) {
+function drawTaskCard(ctx, w, title, sub, view) {
   const cw = 276, ch = 58, x = w - cw - 16, y = 16; // +12px right inner padding
   roundRect(ctx, x, y, cw, ch, 10);
   ctx.fillStyle = PANEL; ctx.fill();
   ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.stroke();
   ctx.fillStyle = '#ffb84d';
-  ctx.beginPath(); ctx.arc(x + 24, y + ch / 2, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 24, y + ch / 2, 11, 0, Math.PI * 2); ctx.fill();
+  if (view && view.target) { // direction arrow, up = straight ahead
+    const bearing = Math.atan2(view.target.x - view.px2, view.target.z - view.pz2);
+    let rel = bearing - (view.camYaw || 0);
+    const ang = -rel - Math.PI / 2;
+    ctx.save();
+    ctx.translate(x + 24, y + ch / 2); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-4, -4.5); ctx.lineTo(-1.5, 0);
+    ctx.lineTo(-4, 4.5); ctx.closePath();
+    ctx.fillStyle = '#26304a'; ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = '#fff4cc';
   ctx.font = 'bold 21px "Noto Sans CJK SC", sans-serif';
   ctx.textBaseline = 'middle';
@@ -118,7 +137,7 @@ export function drawHud(ctx, w, h, view) {
     ctx.fillText('L A N T E R N W A R D', 141, 66);
     ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
   }
-  drawTaskCard(ctx, w, view.taskTitle, view.taskSub);
+  drawTaskCard(ctx, w, view.taskTitle, view.taskSub, view);
   if (view.tutorial) { // single-line translucent strip, never over the player
     const cw = 640, ch = 34, x = (w - cw) / 2, y = h - ch - 10;
     roundRect(ctx, x, y, cw, ch, 10);

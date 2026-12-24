@@ -196,15 +196,34 @@ function nearestTower() {
   });
   return best;
 }
+// Next objective in route order (lamp or tower, whichever comes first
+// unlit) — the single target every guidance cue points at.
+function nextTarget() {
+  const seq = [
+    ...LAMPS.slice(0, 3).map((l, i) => ({ ...l, kind: 'lamp', i, name: '石灯' })),
+    { ...TOWERS[0], kind: 'tower', i: 0 },
+    ...LAMPS.slice(3, 6).map((l, j) => ({ ...l, kind: 'lamp', i: j + 3, name: '石灯' })),
+    { ...TOWERS[1], kind: 'tower', i: 1 },
+    ...LAMPS.slice(6).map((l, j) => ({ ...l, kind: 'lamp', i: j + 6, name: '石灯' })),
+    { ...TOWERS[2], kind: 'tower', i: 2 },
+  ];
+  for (const t of seq) {
+    const lit = t.kind === 'lamp' ? state.lamps[t.i] : state.towers[t.i];
+    if (!lit) return { ...t, d: Math.hypot(player.x - t.x, player.z - t.z) };
+  }
+  return null;
+}
 function taskText() {
   const counts = litCount();
-  const next = nearestTower();
+  const next = nextTarget();
   if (!next) {
-    return { title: '山谷重明', sub: `烽火塔 3/3 · 石灯 ${counts.lamps}/10` };
+    return { title: '山谷重明', sub: `烽火塔 3/3 · 石灯 ${counts.lamps}/10`, target: null };
   }
+  const label = next.kind === 'tower' ? `点燃${next.name}` : '点燃前方石灯';
   return {
-    title: `点燃${next.tower.name}`,
+    title: label,
     sub: `${counts.towers}/3 · ${Math.round(next.d)}m · 石灯 ${counts.lamps}/10`,
+    target: next,
   };
 }
 
@@ -649,6 +668,18 @@ function pointData(kind) {
     out.push(fx + Math.sin(state.time * 0.6 + i) * 1.4, fy, fz,
       ffCol[0], ffCol[1], ffCol[2], 0.75, 7);
   }
+  // Guide fireflies: a bright stream flowing from the board toward the
+  // next objective so a new player always sees where to go.
+  const guide = shot ? null : nextTarget();
+  if (guide) {
+    for (let i = 0; i < 26; i++) {
+      const f = ((state.time * 0.14 + i / 26) % 1);
+      const gx = player.x + (guide.x - player.x) * f;
+      const gz = player.z + (guide.z - player.z) * f;
+      const gy = groundHeight(gx, gz) + 2.0 + Math.sin(state.time * 3 + i) * 0.5;
+      out.push(gx, gy, gz, 1.0, 0.82, 0.42, 0.95 * (1 - f * 0.55), 10);
+    }
+  }
   // Ignition sparks: 8-20 px, #ffd066 -> #ff8c24, alpha 0.85, additive.
   if (igniteFx) {
     const age = state.time - igniteFx.t0;
@@ -973,6 +1004,8 @@ function frame(now) {
     state, px: player.x, pz: player.z,
     showTitle: shot ? shot.title : counts.towers === 0,
     taskTitle: task.title, taskSub: task.sub,
+    target: shot ? null : task.target, camYaw, px2: player.x, pz2: player.z,
+    time: state.time,
     tutorial: showTutorial,
     banner: shot ? shot.banner : (state.time < bannerUntil ? banner : ''),
     settlement: !shot && counts.towers === 3 && counts.lamps === 10,
