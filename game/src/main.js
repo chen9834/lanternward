@@ -1,6 +1,8 @@
 // LANTERNWARD main: WebGL2 renderer, wind-board movement, auto-ignition of
 // stone lamps and beacon towers, storyboard cameras for the four screenshots.
-import { START, TOWERS, LAMPS, terrainHeight, routePoint } from './layout.js';
+import {
+  START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight,
+} from './layout.js';
 import {
   MeshBuilder, buildStaticWorld, buildLitWorld, buildPlayer, C, hex,
   SMOKE_SPOTS, HOUSE_SPOTS, COLLIDERS, LIT_COLLIDERS,
@@ -176,6 +178,8 @@ let worldMesh = null;
 let litMesh = null;
 let worldDirty = true;
 let startedAt = performance.now();
+let lastResetArm = 0;
+const resetLog = [];
 
 function litCount() {
   return {
@@ -327,7 +331,16 @@ let lastLookAt = -10; // state.time of last manual look; follow pauses after it
 addEventListener('keydown', (e) => {
   keys[e.code] = true;
   startAudio();
-  if (e.code === 'KeyR' && !shot) resetGame();
+  if (e.code === 'KeyR' && !shot && !e.repeat) {
+    // Anti-mistouch: first R arms, second R within 2.5 s resets.
+    if (performance.now() - lastResetArm < 2500) {
+      lastResetArm = 0;
+      resetGame('double-R');
+    } else {
+      lastResetArm = performance.now();
+      showBanner('再按一次 R 重置到出生点', 2.2);
+    }
+  }
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 canvas.addEventListener('pointerdown', (e) => {
@@ -353,7 +366,8 @@ addEventListener('pointermove', (e) => {
   camPitch = Math.min(1.1, Math.max(0.05, camPitch + (e.clientY - lastMouse[1]) * 0.0034));
   lastMouse = [e.clientX, e.clientY];
 });
-function resetGame() {
+function resetGame(reason = 'api') {
+  resetLog.push({ reason, at: Math.round(performance.now()) });
   state.towers = [false, false, false];
   state.lamps = new Array(10).fill(false);
   state.villages = [false, false, false];
@@ -453,6 +467,14 @@ function stepPlayer(dt) {
     player.z = c.z + nz * rr;
     const vn = player.vx * nx + player.vz * nz;
     if (vn < 0) { player.vx -= vn * nx; player.vz -= vn * nz; }
+  }
+  if (!Number.isFinite(player.x) || !Number.isFinite(player.z)
+      || !Number.isFinite(player.vx) || !Number.isFinite(player.vz)) {
+    // Never flash back to spawn on a numeric glitch: hold position, stop.
+    player.x = Math.min(196, Math.max(-196, player.x || START.x));
+    player.z = Math.min(126, Math.max(-126, player.z || START.z));
+    player.vx = 0; player.vz = 0;
+    resetLog.push({ reason: 'nan-guard', at: Math.round(performance.now()) });
   }
   player.speed = Math.hypot(player.vx, player.vz);
   // Wake trail history (newest first), capped at 8 m of path.
@@ -767,7 +789,7 @@ function cameraFor() {
   if (shot) {
     const f = [Math.sin(player.heading), Math.cos(player.heading)];
     const right = [Math.cos(player.heading), -Math.sin(player.heading)];
-    const py = terrainHeight(player.x, player.z);
+    const py = groundHeight(player.x, player.z);
     const eye = [
       player.x - f[0] * shot.cam.back + right[0] * shot.cam.side,
       py + shot.cam.up,
@@ -780,7 +802,7 @@ function cameraFor() {
     ];
     return { eye, target };
   }
-  const py = terrainHeight(player.x, player.z);
+  const py = groundHeight(player.x, player.z);
   const dist = 13.5;
   // Lagged follow: yaw/pitch and eye ease toward their targets so turns
   // and mouse-look glide instead of snapping rigidly to the board.
@@ -896,7 +918,7 @@ function frame(now) {
   gl.bindVertexArray(dynamicMesh.cache.mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, dynamicMesh.cache.mesh.count);
   // The traveller is drawn 1.4x so the silhouette reads at thumbnail size.
-  const py = terrainHeight(player.x, player.z);
+  const py = groundHeight(player.x, player.z);
   const S = (shot && shot.playerScale) || 1.4;
   const model = [S, 0, 0, 0, 0, S, 0, 0, 0, 0, S, 0,
     player.x * (1 - S), py * (1 - S), player.z * (1 - S), 1];
@@ -963,6 +985,7 @@ requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
   get colliders() { return COLLIDERS.concat(LIT_COLLIDERS); },
+  resetLog, groundHeight,
   get camYaw() { return camYaw; },
   setCam(yaw, pitch) { camYaw = yaw; if (pitch != null) camPitch = pitch; },
   teleport(x, z) { player.x = x; player.z = z; igniteCheck(); questCheck(); },

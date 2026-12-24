@@ -88,3 +88,19 @@ export function routePoint(t) {
   }
   return ROUTE[ROUTE.length - 1];
 }
+
+// Stone arch bridge beside T2. Deck height is walkable ground: the board
+// rides the arch instead of clipping through it at terrain height.
+export const BRIDGE = { cx: -6, cz: 21, yaw: 0.85, halfLen: 15, halfWid: 2.3 };
+export function bridgeDeckY(x, z) {
+  const cos = Math.cos(BRIDGE.yaw), sin = Math.sin(BRIDGE.yaw);
+  const dx = x - BRIDGE.cx, dz = z - BRIDGE.cz;
+  const lx = dx * cos - dz * sin;
+  const lz = dx * sin + dz * cos;
+  if (Math.abs(lx) > BRIDGE.halfLen || Math.abs(lz) > BRIDGE.halfWid) return -Infinity;
+  const t = lx / BRIDGE.halfLen;
+  return 11.5 + (1 - t * t) * 4.6 + 0.45; // deck top surface
+}
+export function groundHeight(x, z) {
+  return Math.max(terrainHeight(x, z), bridgeDeckY(x, z));
+}

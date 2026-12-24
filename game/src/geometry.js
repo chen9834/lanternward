@@ -4,6 +4,7 @@
 import { mulberry32, seededRange, WORLD_SEED } from './seed.js';
 import {
   VALLEY, TOWERS, LAMPS, VILLAGES, ROUTE, riverZ, terrainHeight,
+  BRIDGE, groundHeight,
 } from './layout.js';
 
 export function hex(rgb) {
@@ -379,7 +380,7 @@ function buildVillage(mb, village, windowsLit, time) {
 
 function buildBridge(mb) {
   // Stone arch bridge beside T2, spanning the river bend.
-  const cx = -6, cz = 21, yaw = 0.85;
+  const { cx, cz, yaw } = BRIDGE;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   for (let i = -8; i <= 8; i++) { // 16-segment smooth stone arch
     const t = i / 8;
@@ -540,7 +541,7 @@ function buildForeground(mb) {
 // short forked wind-board with a triangular paper sail. No cloak anywhere.
 export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0) {
   const sail = sailUp === true ? 1 : sailUp === false ? 0 : sailUp || 0;
-  const y = terrainHeight(px, pz) + 0.55 + bob;
+  const y = groundHeight(px, pz) + 0.55 + bob; // rides bridge deck, no clip
   const cos = Math.cos(heading), sin = Math.sin(heading);
   const at = (lx, lz) => [px + lx * cos + lz * sin, pz - lx * sin + lz * cos];
   // Wind-board: twin forked planks.
