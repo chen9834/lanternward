@@ -86,9 +86,17 @@ void main() {
     if (mat == 1 || mat == 2) uv = vWorld.xz * scale;
     vec3 tex = sampleMat(mat, uv);
     vec3 nrm = sampleNrm(mat, uv);
-    float bump = 0.60 + nrm.g * 0.80 + (nrm.r - 0.5) * 0.22;
+    // Near-field detail: a second finer octave + stronger contrast and
+    // bump within ~28 m, fading out so distant frames keep the v5 look.
+    float nearF = smoothstep(30.0, 9.0, distance(uCam, vWorld));
+    vec3 texFine = sampleMat(mat, uv * 3.7 + 0.37);
+    tex = mix(tex, tex * (0.62 + texFine * 0.85), nearF * 0.65);
+    tex = mix(tex, (tex - 0.5) * 1.28 + 0.5, nearF * 0.55);
+    float bump = 0.60 + nrm.g * (0.80 + nearF * 0.55)
+      + (nrm.r - 0.5) * (0.22 + nearF * 0.30);
     // Texture carries the surface; vertex colour keeps the dusk palette.
-    base = mix(base, tex * (0.34 + base * 0.82), mat == 1 ? 0.60 : 0.72) * bump;
+    float texMix = (mat == 1 ? 0.60 : 0.72) + nearF * 0.20;
+    base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
     if (mat == 1) { // soft organic cloud-noise grass, never square mosaic
       float n1 = vnoise(vWorld.xz * 0.55);
       float n2 = vnoise(vWorld.xz * 0.16 + 31.7);

@@ -3,6 +3,7 @@
 import { START, TOWERS, LAMPS, terrainHeight, routePoint } from './layout.js';
 import {
   MeshBuilder, buildWorld, buildPlayer, C, hex, SMOKE_SPOTS, HOUSE_SPOTS,
+  COLLIDERS,
 } from './geometry.js';
 import {
   VERT_SRC, FRAG_SRC, SKY_VERT, SKY_FRAG, POINT_VERT, POINT_FRAG,
@@ -157,9 +158,16 @@ const state = {
 const player = {
   x: START.x, z: START.z, heading: START.heading,
   vx: 0, vz: 0, speed: 0, sailUp: false,
+  sprintBlend: 0, lean: 0, turnRate: 0,
 };
 let camYaw = START.heading;
 let camPitch = 0.32;
+// Smoothed camera state (lagged follow; snapped on reset / first frame).
+let camYawSm = START.heading;
+let camPitchSm = 0.32;
+let camEyeSm = null;
+let camTargetSm = null;
+let frameDt = 1 / 60;
 let banner = '';
 let bannerUntil = 0;
 let igniteFx = null; // {x,z,y,t0,big}
@@ -314,6 +322,7 @@ if (shot) {
 const keys = {};
 let dragging = false;
 let lastMouse = null;
+let lastLookAt = -10; // state.time of last manual look; follow pauses after it
 addEventListener('keydown', (e) => {
   keys[e.code] = true;
   startAudio();
@@ -322,12 +331,25 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 canvas.addEventListener('pointerdown', (e) => {
   dragging = true; lastMouse = [e.clientX, e.clientY]; startAudio();
+  // Click captures the mouse: move to look around, Esc releases.
+  // (Storyboard shots never lock; drag-look remains as fallback.)
+  if (!shot && document.pointerLockElement !== canvas
+      && canvas.requestPointerLock) {
+    try { canvas.requestPointerLock(); } catch { /* drag fallback */ }
+  }
 });
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('pointermove', (e) => {
+  if (document.pointerLockElement === canvas) {
+    lastLookAt = state.time;
+    camYaw -= e.movementX * 0.0028;
+    camPitch = Math.min(1.1, Math.max(0.05, camPitch + e.movementY * 0.0022));
+    return;
+  }
   if (!dragging || !lastMouse) return;
-  camYaw -= (e.clientX - lastMouse[0]) * 0.005;
-  camPitch = Math.min(1.1, Math.max(0.05, camPitch + (e.clientY - lastMouse[1]) * 0.004));
+  lastLookAt = state.time;
+  camYaw -= (e.clientX - lastMouse[0]) * 0.0042;
+  camPitch = Math.min(1.1, Math.max(0.05, camPitch + (e.clientY - lastMouse[1]) * 0.0034));
   lastMouse = [e.clientX, e.clientY];
 });
 function resetGame() {
@@ -336,6 +358,9 @@ function resetGame() {
   state.villages = [false, false, false];
   player.x = START.x; player.z = START.z; player.heading = START.heading;
   player.vx = 0; player.vz = 0; player.speed = 0;
+  player.sprintBlend = 0; player.lean = 0; player.turnRate = 0;
+  camYawSm = START.heading; camPitchSm = 0.32;
+  camEyeSm = null; camTargetSm = null;
   questState.bridge = 'open'; questState.bell = 'open';
   banner = ''; bannerUntil = 0; igniteFx = null;
   trailHistory.length = 0;
@@ -355,17 +380,46 @@ function stepPlayer(dt) {
   if (keys.KeyD || keys.ArrowRight) { ix += right[0]; iz += right[1]; }
   if (keys.KeyA || keys.ArrowLeft) { ix -= right[0]; iz -= right[1]; }
   const sprint = keys.ShiftLeft || keys.ShiftRight;
-  player.sailUp = !!sprint && (ix !== 0 || iz !== 0);
-  const accel = sprint ? 26 : 15;
+  const moving = ix !== 0 || iz !== 0;
+  // Sprint eases in/out (~0.5 s) instead of snapping speed and sail.
+  const sprintTarget = sprint && moving ? 1 : 0;
+  player.sprintBlend += (sprintTarget - player.sprintBlend)
+    * (1 - Math.exp(-dt * 2.6));
+  player.sailUp = player.sprintBlend;
+  // Target-velocity model with exponential approach: soft launch, carving
+  // turns and a gliding stop, no accel/drag sawtooth. Walk 14 m/s,
+  // full sail 33 m/s; approach rate lower at speed so turns arc wide.
+  const maxSpeed = 14 + 19 * player.sprintBlend;
   const len = Math.hypot(ix, iz) || 1;
-  if (ix !== 0 || iz !== 0) {
-    player.vx += (ix / len) * accel * dt;
-    player.vz += (iz / len) * accel * dt;
+  const tvx = moving ? (ix / len) * maxSpeed : 0;
+  const tvz = moving ? (iz / len) * maxSpeed : 0;
+  const rate = moving ? 2.3 - 0.7 * player.sprintBlend : 1.7;
+  const blend = 1 - Math.exp(-dt * rate);
+  player.vx += (tvx - player.vx) * blend;
+  player.vz += (tvz - player.vz) * blend;
+  if (moving) {
     const target = Math.atan2(ix, iz);
     let diff = target - player.heading;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    player.heading += diff * Math.min(1, dt * 5);
+    const turn = diff * (1 - Math.exp(-dt * 3.4));
+    player.heading += turn;
+    player.turnRate = dt > 0 ? turn / dt : 0;
+  } else {
+    player.turnRate *= Math.exp(-dt * 4);
+  }
+  // Board lean into the carve, eased so it rolls rather than snaps.
+  const leanTarget = Math.max(-0.38, Math.min(0.38,
+    player.turnRate * Math.min(1, player.speed / 22) * 0.55));
+  player.lean += (leanTarget - player.lean) * (1 - Math.exp(-dt * 5));
+  // Camera auto-follows the traveller's heading: while moving (and not
+  // mouse-dragging to look around) the view eases round behind the board.
+  // Dragging suspends follow; on release, moving eases it back.
+  if (!dragging && player.speed > 3 && state.time - lastLookAt > 1.2) {
+    let dyaw = player.heading - camYaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    camYaw += dyaw * (1 - Math.exp(-dt * 1.6));
   }
   // Valley wind channel: riding the golden route's air stream boosts speed.
   let inWind = false;
@@ -374,25 +428,30 @@ function stepPlayer(dt) {
     if (Math.hypot(player.x - wx, player.z - wz) < 8) { inWind = true; break; }
   }
   if (inWind && player.speed > 4) {
-    player.vx += Math.sin(player.heading) * 20 * dt;
-    player.vz += Math.cos(player.heading) * 20 * dt;
+    const wb = 1 - Math.exp(-dt * 0.9);
+    player.vx += (Math.sin(player.heading) * 38 - player.vx) * wb;
+    player.vz += (Math.cos(player.heading) * 38 - player.vz) * wb;
     if (state.time > (stepPlayer.windBannerAt || 0)) {
       showBanner('山谷风道 · 顺风加速', 1.4);
       stepPlayer.windBannerAt = state.time + 9;
     }
   }
-  const drag = Math.exp(-dt * (sprint ? 0.55 : 0.9));
-  player.vx *= drag; player.vz *= drag;
   player.x = Math.min(196, Math.max(-196, player.x + player.vx * dt));
   player.z = Math.min(126, Math.max(-126, player.z + player.vz * dt));
-  // Simple circular house collision: slide around walls, never enter a house.
-  for (const house of HOUSE_SPOTS) {
-    const dx = player.x - house.x, dz = player.z - house.z;
-    const d = Math.hypot(dx, dz);
-    if (d > 0.001 && d < house.r) {
-      player.x = house.x + (dx / d) * house.r;
-      player.z = house.z + (dz / d) * house.r;
-    }
+  // Solid world: houses, pines, rocks, lamps, bridge rails, towers.
+  // Circular colliders push the player out and cancel the inward velocity
+  // component, so contact slides along the surface instead of sticking.
+  for (const c of COLLIDERS) {
+    const dx = player.x - c.x, dz = player.z - c.z;
+    const rr = c.r + 0.45;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > rr * rr || d2 < 1e-6) continue;
+    const d = Math.sqrt(d2);
+    const nx = dx / d, nz = dz / d;
+    player.x = c.x + nx * rr;
+    player.z = c.z + nz * rr;
+    const vn = player.vx * nx + player.vz * nz;
+    if (vn < 0) { player.vx -= vn * nx; player.vz -= vn * nz; }
   }
   player.speed = Math.hypot(player.vx, player.vz);
   // Wake trail history (newest first), capped at 8 m of path.
@@ -425,8 +484,10 @@ function beaconUniforms() {
 
 function playerMesh() {
   const mb = new MeshBuilder();
-  const bob = Math.sin(state.time * 2.2) * 0.09;
-  buildPlayer(mb, player.x, player.z, player.heading, player.sailUp, bob);
+  const bobAmp = 0.05 + Math.min(0.10, player.speed * 0.003);
+  const bob = Math.sin(state.time * (2.2 + player.speed * 0.12)) * bobAmp;
+  buildPlayer(mb, player.x, player.z, player.heading, player.sailUp, bob,
+    player.lean);
   return mb;
 }
 function dynamicMesh() {
@@ -693,10 +754,17 @@ function cameraFor() {
   }
   const py = terrainHeight(player.x, player.z);
   const dist = 13.5;
+  // Lagged follow: yaw/pitch and eye ease toward their targets so turns
+  // and mouse-look glide instead of snapping rigidly to the board.
+  let dyaw = camYaw - camYawSm;
+  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+  camYawSm += dyaw * (1 - Math.exp(-frameDt * 9));
+  camPitchSm += (camPitch - camPitchSm) * (1 - Math.exp(-frameDt * 9));
   const eye = [
-    player.x - Math.sin(camYaw) * Math.cos(camPitch) * dist,
-    py + 2.2 + Math.sin(camPitch) * dist,
-    player.z - Math.cos(camYaw) * Math.cos(camPitch) * dist,
+    player.x - Math.sin(camYawSm) * Math.cos(camPitchSm) * dist,
+    py + 2.2 + Math.sin(camPitchSm) * dist,
+    player.z - Math.cos(camYawSm) * Math.cos(camPitchSm) * dist,
   ];
   // Camera never sinks into terrain or through a roof.
   eye[1] = Math.max(eye[1], terrainHeight(eye[0], eye[2]) + 1.4);
@@ -705,7 +773,15 @@ function cameraFor() {
       eye[1] = Math.max(eye[1], house.top + 0.9);
     }
   }
-  return { eye, target: [player.x, py + 2.4, player.z] };
+  const target = [player.x, py + 2.4, player.z];
+  if (!camEyeSm) { camEyeSm = [...eye]; camTargetSm = [...target]; }
+  const eb = 1 - Math.exp(-frameDt * 7);
+  for (let i = 0; i < 3; i++) {
+    camEyeSm[i] += (eye[i] - camEyeSm[i]) * eb;
+    camTargetSm[i] += (target[i] - camTargetSm[i]) * eb;
+  }
+  camEyeSm[1] = Math.max(camEyeSm[1], terrainHeight(camEyeSm[0], camEyeSm[2]) + 1.2);
+  return { eye: camEyeSm, target: camTargetSm };
 }
 
 let lastT = performance.now();
@@ -714,6 +790,7 @@ function frame(now) {
   const rawDt = (now - lastT) / 1000;
   if (rawDt > 0) fpsEma = fpsEma ? fpsEma * 0.92 + (1 / rawDt) * 0.08 : 1 / rawDt;
   const dt = shot ? 1 / 60 : Math.min(0.1, rawDt);
+  frameDt = dt;
   lastT = now;
   if (!shot) {
     state.time += dt;
@@ -860,6 +937,9 @@ function frame(now) {
 requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
+  colliders: COLLIDERS,
+  get camYaw() { return camYaw; },
+  setCam(yaw, pitch) { camYaw = yaw; if (pitch != null) camPitch = pitch; },
   teleport(x, z) { player.x = x; player.z = z; igniteCheck(); questCheck(); },
   get fps() { return Math.round(fpsEma * 10) / 10; },
   get texturesReady() { return texturesReady; },

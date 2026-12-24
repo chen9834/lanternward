@@ -248,11 +248,13 @@ function buildTower(mb, tower, lit) {
     }
     y += th + 0.9;
   }
+  COLLIDERS.push({ x, z, r: 3.4 });
   const cragRand = mulberry32(WORLD_SEED + x * 13 + z * 7);
   for (let i = 0; i < 9; i++) {
     const ang = (i / 9) * Math.PI * 2 + cragRand() * 0.4;
     const rr = 6.5 + cragRand() * 3.5;
     const rx = x + Math.cos(ang) * rr, rz = z + Math.sin(ang) * rr;
+    COLLIDERS.push({ x: rx, z: rz, r: 1.3 });
     mb.cone(rx, terrainHeight(rx, rz) - 0.4, rz, 1.6 + cragRand() * 1.6,
       2.6 + cragRand() * 3.2, C.rock, 0, 6);
   }
@@ -268,6 +270,7 @@ function buildTower(mb, tower, lit) {
 }
 
 function buildLamp(mb, lamp, lit) {
+  COLLIDERS.push({ x: lamp.x, z: lamp.z, r: 0.95 });
   const y = terrainHeight(lamp.x, lamp.z);
   mb.box(lamp.x, y + 0.35, lamp.z, 1.5, 0.7, 1.5, C.rock);
   mb.box(lamp.x, y + 1.7, lamp.z, 0.55, 2.1, 0.55, C.stoneDark);
@@ -287,6 +290,9 @@ function buildLamp(mb, lamp, lit) {
 // camera anti-roof), collected while the world mesh is built.
 export const SMOKE_SPOTS = [];
 export const HOUSE_SPOTS = [];
+// Solid-world circular colliders {x,z,r}: houses, pines, rocks, lamps,
+// bridge rails, towers, wells. Rebuilt with the world mesh each state.
+export const COLLIDERS = [];
 
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
@@ -308,6 +314,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   // Smoke is a soft point sprite in the renderer (v5), never floating cubes.
   SMOKE_SPOTS.push([chx, y + h + 2.45 * scale, chz]);
   HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: y + h + 2.0 * scale });
+  COLLIDERS.push({ x, z, r: 3.3 * scale });
   for (let fp = -2; fp <= 2; fp++) {  // front fence
     const fx = x + fp * 1.5 * cos + (d / 2 + 2.2) * sin;
     const fz = z - fp * 1.5 * sin + (d / 2 + 2.2) * cos;
@@ -321,6 +328,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
 }
 
 function buildVillager(mb, x, z, yaw, sway) {
+  COLLIDERS.push({ x, z, r: 0.55 });
   const y = terrainHeight(x, z);
   const lean = Math.sin(sway) * 0.05;
   mb.box(x, y + 0.75, z, 0.62, 1.5, 0.4, hex(0x7a4a3a), 0, yaw + lean);
@@ -343,6 +351,7 @@ function buildVillage(mb, village, windowsLit, time) {
   buildVillager(mb, village.x - 3.5, village.z - 1, -0.8, time * 1.1 + village.seed * 2);
   // Village well / shrine stone at the centre.
   const y = terrainHeight(village.x, village.z);
+  COLLIDERS.push({ x: village.x, z: village.z, r: 1.55 });
   mb.box(village.x, y + 0.8, village.z, 2.2, 1.6, 2.2, C.rock);
   mb.roof(village.x, y + 1.6, village.z, 3.2, 1.1, 3.2, C.roof);
 }
@@ -357,7 +366,8 @@ function buildBridge(mb) {
     const y = 11.5 + (1 - t * t) * 4.6;
     const wx = cx + lx * cos, wz = cz - lx * sin;
     mb.box(wx, y, wz, 2.05, 0.85, 4.6, C.rock, 0, yaw);
-    for (const sgn of [1, -1]) { // rail posts + handrail
+    for (const sgn of [1, -1]) { // rail posts + handrail (solid)
+      COLLIDERS.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5 });
       mb.box(wx + sgn * 2.1 * sin, y + 0.95, wz + sgn * 2.1 * cos,
         0.22, 1.05, 0.22, C.stoneDark, 0, yaw);
       mb.box(wx + sgn * 2.1 * sin, y + 1.5, wz + sgn * 2.1 * cos,
@@ -382,6 +392,7 @@ function buildBridge(mb) {
   }
   for (const end of [-15, 15]) {
     const wx = cx + end * cos, wz = cz - end * sin;
+    COLLIDERS.push({ x: wx, z: wz, r: 2.3 });
     mb.box(wx, 7.5, wz, 3.4, 9, 5.0, C.stoneDark, 0, yaw);
   }
 }
@@ -410,6 +421,7 @@ function buildNature(mb) {
     const s = 0.62 + rand() * 0.95;
     const hue = rand();
     const pineCol = hue > 0.66 ? hex(0x2a5c4a) : hue > 0.33 ? C.pine : hex(0x1c423e);
+    COLLIDERS.push({ x, z, r: 0.5 * s + 0.15 });
     mb.box(x, h + 1.1 * s, z, 0.45 * s, 2.2 * s, 0.45 * s, C.trunk);
     mb.cone(x, h + 1.6 * s, z, 2.25 * s, 3.4 * s, pineCol, 0, 8);
     mb.cone(x, h + 3.4 * s, z, 1.8 * s, 3.0 * s, pineCol, 0, 8);
@@ -423,6 +435,7 @@ function buildNature(mb) {
     const h = terrainHeight(x, z);
     if (h < 6) continue;
     const s = 0.6 + rand() * 2.0;
+    if (s > 0.9) COLLIDERS.push({ x, z, r: s * 0.72 });
     mb.cone(x, h - 0.2, z, s, s * (0.7 + rand() * 0.7),
       rand() > 0.6 ? C.rock : C.stoneDark, 0, 6);
   }
@@ -472,6 +485,7 @@ function buildForeground(mb) {
   for (const [x, z] of spots) {
     const h = terrainHeight(x, z);
     const s = 0.8 + rand() * 1.3;
+    COLLIDERS.push({ x, z, r: s * 0.9 });
     mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
     mb.cone(x + s + 0.6, h - 0.1, z + 0.5, 0.85 + rand() * 0.6, 1.1 + rand() * 0.7,
       hex(0x2c5f4c), 0, 7);
@@ -480,6 +494,7 @@ function buildForeground(mb) {
   // Dark framing pines/boulders for the cover's empty lower corners.
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
     const h = terrainHeight(x, z);
+    COLLIDERS.push({ x, z, r: 0.55 * s + 0.15 });
     mb.box(x, h + 1.4 * s, z, 0.5 * s, 2.8 * s, 0.5 * s, C.trunk);
     mb.cone(x, h + 2.0 * s, z, 2.5 * s, 3.8 * s, hex(0x173d38), 0, 8);
     mb.cone(x, h + 4.2 * s, z, 1.9 * s, 3.2 * s, hex(0x1c423e), 0, 8);
@@ -492,16 +507,17 @@ function buildForeground(mb) {
 
 // The lamp-keeper: wide asymmetric straw hat, square oil chest on the back,
 // short forked wind-board with a triangular paper sail. No cloak anywhere.
-export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
+export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0) {
+  const sail = sailUp === true ? 1 : sailUp === false ? 0 : sailUp || 0;
   const y = terrainHeight(px, pz) + 0.55 + bob;
   const cos = Math.cos(heading), sin = Math.sin(heading);
   const at = (lx, lz) => [px + lx * cos + lz * sin, pz - lx * sin + lz * cos];
   // Wind-board: twin forked planks.
   for (const side of [-0.42, 0.42]) {
     const [bx, bz] = at(side, 0.25);
-    mb.box(bx, y, bz, 0.34, 0.16, 2.5, C.timber, 0, heading);
+    mb.box(bx, y + side * lean * 0.55, bz, 0.34, 0.16, 2.5, C.timber, 0, heading);
     const [tx, tz] = at(side, 1.62);
-    mb.box(tx, y + 0.16, tz, 0.3, 0.14, 0.7, C.timber, 0, heading);
+    mb.box(tx, y + 0.16 + side * lean * 0.55, tz, 0.3, 0.14, 0.7, C.timber, 0, heading);
   }
   const [mx, mz] = at(0, 0.1);
   mb.box(mx, y + 0.12, mz, 1.15, 0.14, 1.7, hex(0x8a6238), 0, heading);
@@ -511,7 +527,8 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
     const [lx, lz] = at(side, side > 0 ? 0.32 : -0.28);
     mb.box(lx, y + 0.52, lz, 0.3, 0.85, 0.34, hex(0x4a3a52), 0, heading);
   }
-  mb.sphere(px, y + 1.34, pz, 0.52, C.cloth, 0, -1, 1.05); // rounded torso
+  const lx = lean * cos, lz = -lean * sin; // carve lean shifts the rider
+  mb.sphere(px + lx, y + 1.34, pz + lz, 0.52, C.cloth, 0, -1, 1.05); // rounded torso
   mb.box(px, y + 1.05, pz, 0.84, 0.22, 0.56, hex(0xa03a30), 0, heading);
   for (const side of [-0.52, 0.52]) {
     const [ax, az] = at(side, 0.34);
@@ -535,7 +552,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const [lx2, lz2] = at(0, -0.78);
   mb.sphere(lx2, y + 1.95, lz2, 0.21, hex(0xffb338), 1.15); // warm lantern core
   // Head and the wide asymmetric hat with a copper bell.
-  mb.sphere(px, y + 2.04, pz, 0.30, C.skin, 0); // rounded head
+  mb.sphere(px + lx * 1.5, y + 2.04, pz + lz * 1.5, 0.30, C.skin, 0); // rounded head
   const [hx, hz] = at(0.1, 0.04);
   mb.cone(hx, y + 2.20, hz, 0.88, 0.36, C.hat, 0, 14);
   mb.sphere(hx, y + 2.30, hz, 0.34, C.hat, 0, -1, 0.62); // domed crown
@@ -543,12 +560,12 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   mb.box(bx2, y + 2.1, bz2, 0.14, 0.2, 0.14, C.routeGold, 1.2, heading);
   // Mast and triangular paper sail; furled low when not sprinting.
   const [mastX, mastZ] = at(0, 0.72);
-  const mastH = sailUp ? 3.1 : 2.0;
+  const mastH = 2.0 + 1.1 * sail; // sail unfurls gradually with sprint
   mb.box(mastX, y + mastH / 2, mastZ, 0.11, mastH, 0.11, C.timber, 0, heading);
   const top = [mastX, y + mastH, mastZ];
   const foot = [mastX, y + 0.35, mastZ];
-  const [clewX, clewZ] = at(sailUp ? -1.55 : -0.7, sailUp ? -0.55 : 0.15);
-  const clew = [clewX, y + (sailUp ? 0.85 : 0.55), clewZ];
+  const [clewX, clewZ] = at(-0.7 - 0.85 * sail, 0.15 - 0.7 * sail);
+  const clew = [clewX, y + 0.55 + 0.3 * sail, clewZ];
   mb.tri(top, foot, clew, C.sail, 0.10, 1.02);
   mb.tri(foot, top, clew, hex(0xd9c69a), 0.05, 0.88);
   // The amber wake is an alpha ribbon in the renderer (v5: width/alpha
@@ -560,6 +577,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
 export function buildWorld(state) {
   SMOKE_SPOTS.length = 0;
   HOUSE_SPOTS.length = 0;
+  COLLIDERS.length = 0;
   const mb = new MeshBuilder();
   buildTerrain(mb);
   buildRoute(mb, state.lamps.filter(Boolean).length);

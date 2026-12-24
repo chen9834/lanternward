@@ -127,7 +127,7 @@ export function drawHud(ctx, w, h, view) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff4cc';
     ctx.font = 'bold 16px "Noto Sans CJK SC", sans-serif';
-    ctx.fillText('新手教程 · WASD 滑行 · SHIFT 展帆 · 鼠标看四周 · 靠近石灯自动点燃',
+    ctx.fillText('新手教程 · WASD 滑行 · SHIFT 展帆 · 点击画面锁定鼠标转视角(Esc退出) · 靠近石灯自动点燃',
       w / 2, y + ch / 2 + 1);
     ctx.textAlign = 'left';
   }
