@@ -15,12 +15,17 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawMinimap(ctx, state, px, pz) {
+function drawMinimap(ctx, state, px, pz, view) {
   const cx = 70, cy = 70, r = 54;
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = PANEL; ctx.fill();
   ctx.clip();
+  if (view && view.bakedMap) {  // baked valley light map as minimap ground
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(view.bakedMap, cx - r, cy - r, r * 2, r * 2);
+    ctx.globalAlpha = 1;
+  }
   const mapX = (x) => cx + (x / 200) * (r - 6);
   const mapY = (z) => cy + (z / 130) * (r - 6);
   // River hint.
@@ -55,6 +60,16 @@ function drawMinimap(ctx, state, px, pz) {
     ctx.fillStyle = state.towers[i] ? '#ffb84d' : '#2a3550';
     ctx.fill(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.4; ctx.stroke();
   });
+  // Side-quest markers in cyan (main route stays gold).
+  if (view && view.quests) {
+    ctx.fillStyle = '#5fd4d8';
+    if (view.quests.bridge !== 'done') {
+      ctx.beginPath(); ctx.arc(mapX(-6), mapY(13), 3.4, 0, Math.PI * 2); ctx.fill();
+    }
+    if (view.quests.bell !== 'done') {
+      ctx.beginPath(); ctx.arc(mapX(58), mapY(-38), 3.4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   // Player arrow.
   ctx.save();
   ctx.translate(mapX(px), mapY(pz));
@@ -86,7 +101,7 @@ function drawTaskCard(ctx, w, title, sub) {
 
 export function drawHud(ctx, w, h, view) {
   ctx.clearRect(0, 0, w, h);
-  drawMinimap(ctx, view.state, view.px, view.pz);
+  drawMinimap(ctx, view.state, view.px, view.pz, view);
   if (view.showTitle) {
     ctx.fillStyle = '#fff4cc';
     ctx.font = 'bold 30px "Noto Serif CJK SC", serif';
@@ -136,7 +151,7 @@ export function drawHud(ctx, w, h, view) {
     ctx.fillText('山 谷 重 明', w / 2, y + 52);
     ctx.font = '19px "Noto Sans CJK SC", sans-serif';
     ctx.fillStyle = '#dbe4f5';
-    ctx.fillText('3/3 烽火塔已燃 · 10/10 石灯长明', w / 2, y + 96);
+    ctx.fillText(`3/3 烽火塔已燃 · 10/10 石灯长明 · 支线 ${view.questDone || 0}/2`, w / 2, y + 96);
     ctx.font = '16px "Noto Sans CJK SC", sans-serif';
     ctx.fillStyle = '#9fb0cc';
     ctx.fillText('概念原案：Gemini（Google）', w / 2, y + 130);

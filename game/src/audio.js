@@ -1,5 +1,6 @@
-// Synthesized sound for LANTERNWARD: wind, lamp bells and the tower gong.
-// No audio files, no network; everything is oscillators and filtered noise.
+// Sound for LANTERNWARD: generated asset loops (valley ambience + lantern
+// theme, tools/generate_assets.py) under synthesised wind, bells and gong.
+// Local files only, no network.
 let ctx = null;
 let windGain = null;
 
@@ -24,6 +25,18 @@ export function startAudio() {
   windGain = ctx.createGain(); windGain.gain.value = 0.05;
   src.connect(filter).connect(windGain).connect(ctx.destination);
   src.start();
+  for (const [file, vol] of [['assets/audio/valley_ambience.mp3', 0.5],
+    ['assets/audio/lantern_theme.mp3', 0.42]]) {
+    fetch(file).then((res) => res.arrayBuffer())
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        const loop = ctx.createBufferSource();
+        loop.buffer = decoded; loop.loop = true;
+        const g = ctx.createGain(); g.gain.value = vol;
+        loop.connect(g).connect(ctx.destination);
+        loop.start();
+      }).catch(() => {});
+  }
 }
 
 export function setWind(speed01) {

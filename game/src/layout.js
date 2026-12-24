@@ -53,7 +53,10 @@ export function terrainHeight(x, z) {
     + Math.pow(Math.max(0, Math.abs(x) - 150) / 50, 2) * 30;
   const hills = 5.5 * Math.sin(x * 0.021 + 1.7) * Math.cos(z * 0.017)
     + 3.2 * Math.sin(x * 0.047 - z * 0.031)
-    + 1.6 * Math.sin(x * 0.11 + z * 0.09);
+    + 1.6 * Math.sin(x * 0.11 + z * 0.09)
+    + 0.55 * Math.sin(x * 0.23 - z * 0.19 + 2.1)
+    + 0.28 * Math.sin(x * 0.51 + z * 0.43)
+    + 0.13 * Math.sin(x * 1.07 - z * 0.89 + 0.7);
   let h = 7 + edge + hills;
   const riverDist = Math.abs(z - riverZ(x));
   h -= 6.5 * (1 - smoothstep(0, 17, riverDist));

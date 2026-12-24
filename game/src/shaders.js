@@ -5,16 +5,19 @@ export const VERT_SRC = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aColor;
 layout(location=2) in float aGlow;
+layout(location=3) in float aMat;
 uniform mat4 uMVP;
 uniform mat4 uModel;
 out vec3 vWorld;
 out vec3 vColor;
 out float vGlow;
+out float vMat;
 void main() {
   vec4 world = uModel * vec4(aPos, 1.0);
   vWorld = world.xyz;
   vColor = aColor;
   vGlow = aGlow;
+  vMat = aMat;
   gl_Position = uMVP * vec4(aPos, 1.0);
 }`;
 
@@ -23,34 +26,96 @@ precision highp float;
 in vec3 vWorld;
 in vec3 vColor;
 in float vGlow;
+in float vMat;
 uniform vec3 uCam;
+uniform sampler2D uTexTerrain;
+uniform sampler2D uTexWater;
+uniform sampler2D uTexPlaster;
+uniform sampler2D uTexRoof;
+uniform sampler2D uTexStone;
+uniform sampler2D uTexFoliage;
+uniform sampler2D uTexWood;
+uniform sampler2D uTexSail;
+uniform sampler2D uTexRock;
+uniform sampler2D uNrmTerrain;
+uniform sampler2D uNrmRoof;
+uniform sampler2D uNrmStone;
+uniform sampler2D uNrmFoliage;
+uniform sampler2D uNrmWater;
+uniform sampler2D uBaked;
+uniform sampler2D uParticle;
 uniform vec4 uBeacons[14]; // xz = position, z = pool radius, w = strength
 uniform float uTime;
 uniform float uAlpha;
 out vec4 fragColor;
+vec3 sampleMat(int m, vec2 uv) {
+  if (m == 1) return texture(uTexTerrain, uv).rgb;
+  if (m == 2) return texture(uTexWater, uv).rgb;
+  if (m == 3) return texture(uTexPlaster, uv).rgb;
+  if (m == 4) return texture(uTexRoof, uv).rgb;
+  if (m == 5) return texture(uTexStone, uv).rgb;
+  if (m == 6) return texture(uTexFoliage, uv).rgb;
+  if (m == 7) return texture(uTexWood, uv).rgb;
+  if (m == 8) return texture(uTexSail, uv).rgb;
+  if (m == 9) return texture(uTexRock, uv).rgb;
+  if (m == 10) return texture(uParticle, uv).rgb;
+  return vec3(1.0);
+}
+vec3 sampleNrm(int m, vec2 uv) {
+  if (m == 1 || m == 9) return texture(uNrmTerrain, uv).rgb;
+  if (m == 2) return texture(uNrmWater, uv).rgb;
+  if (m == 4) return texture(uNrmRoof, uv).rgb;
+  if (m == 5) return texture(uNrmStone, uv).rgb;
+  if (m == 6) return texture(uNrmFoliage, uv).rgb;
+  return vec3(0.5, 0.5, 1.0);
+}
 void main() {
   vec3 base = vColor;
-  vec3 color = base * vec3(0.88, 0.93, 1.08); // cold dusk ambient
+  int mat = int(vMat + 0.5);
+  if (mat > 0) {
+    float scale = mat == 1 ? 0.045 : mat == 2 ? 0.06 : mat == 8 ? 0.55 : 0.16;
+    vec2 uv = vec2(vWorld.x + vWorld.z * 0.63, vWorld.y + vWorld.z * 0.41) * scale;
+    if (mat == 1 || mat == 2) uv = vWorld.xz * scale;
+    vec3 tex = sampleMat(mat, uv);
+    vec3 nrm = sampleNrm(mat, uv);
+    float bump = 0.78 + nrm.g * 0.44;
+    // Texture carries the surface; vertex colour keeps the dusk palette.
+    base = mix(base, tex * (0.42 + base * 0.72), mat == 1 ? 0.48 : 0.66) * bump;
+  }
+  // Baked valley light map warms ground near the beacon route.
+  if (mat == 1) {
+    vec2 buv = vec2((vWorld.x + 200.0) / 400.0, (vWorld.z + 130.0) / 260.0);
+    vec3 baked = texture(uBaked, buv).rgb;
+    base += baked * vec3(0.07, 0.045, 0.012);
+  }
+  // Cold dusk ambient with a faint warm bounce from the ember horizon.
+  vec3 color = base * vec3(0.86, 0.92, 1.10) + vec3(0.16, 0.22, 0.36) * 0.10; // #23304f cold floor
   // Warm pools: stone lamps reach 11 m, towers 42 m (radii arrive per beacon).
+  // Two-layer falloff: a broad golden wash plus a bright heart, so lit ground
+  // truly turns gold against the cold half instead of merely tinting.
   for (int i = 0; i < 14; i++) {
     vec4 b = uBeacons[i];
     if (b.w <= 0.001) continue;
     float d = distance(vWorld.xz, b.xy);
     if (d < b.z) {
-      float pool = smoothstep(b.z, b.z * 0.18, d) * b.w;
-      vec3 warm = mix(vec3(0.784, 0.478, 0.220), vec3(0.961, 0.690, 0.255), pool);
-      color += warm * pool * (0.38 + 0.34 * base);
+      float wash = smoothstep(b.z, b.z * 0.22, d) * b.w;
+      float heart = smoothstep(b.z * 0.55, b.z * 0.08, d) * b.w;
+      vec3 warm = mix(vec3(0.784, 0.478, 0.220), vec3(1.0, 0.812, 0.420), heart); // #c87a38 -> #ffcf6b
+      color += warm * (wash * 0.16 + heart * 0.38) * 1.35 * (0.36 + 0.34 * base);
+      // Gentle breathing of the firelight.
+      color += warm * heart * 0.05 * sin(uTime * 2.3 + b.x * 0.7 + b.y * 1.3);
     }
   }
   // Emissive parts: lamp cores, tower fire, lit windows, the golden route.
-  color += base * vGlow * 0.95;
-  // Dusk fog toward a mauve horizon, never to black.
+  color += base * vGlow * 1.05;
+  // Dusk fog toward a mauve-ember horizon, never to black.
   float dist = distance(uCam, vWorld);
-  float fog = smoothstep(90.0, 340.0, dist);
-  color = mix(color, vec3(0.43, 0.41, 0.54), fog * 0.62);
+  float fog = smoothstep(110.0, 380.0, dist);
+  float litFog = clamp(uBeacons[10].w + uBeacons[11].w + uBeacons[12].w, 0.0, 1.0);
+  color = mix(color, mix(vec3(0.34, 0.38, 0.54), vec3(0.42, 0.29, 0.26), litFog * 0.55), fog * 0.55); // lit fog #6b4a42
   // Brightness floor: cold ground keeps its indigo body.
   color = max(color, base * vec3(0.34, 0.40, 0.54) + vec3(0.075, 0.085, 0.125));
-  fragColor = vec4(color, uAlpha);
+  fragColor = vec4(color * 1.10 + vec3(0.018, 0.020, 0.030), uAlpha);
 }`;
 
 export const SKY_VERT = `#version 300 es
@@ -62,14 +127,35 @@ export const SKY_FRAG = `#version 300 es
 precision highp float;
 in vec2 vXY;
 uniform float uWarmth; // 0 cold dusk .. 1 valley re-lit
+uniform sampler2D uSkyTex;
+uniform float uSkyMix;
 out vec4 fragColor;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
   float t = clamp(vXY.y * 0.5 + 0.34, 0.0, 1.0);
-  vec3 top = vec3(0.122, 0.169, 0.282);    // #1f2b48
-  vec3 mid = vec3(0.290, 0.325, 0.459);    // #4a5375
-  vec3 low = vec3(0.722, 0.486, 0.384);    // #b87c62 ember horizon
-  vec3 sky = mix(low, mid, smoothstep(0.18, 0.55, t));
-  sky = mix(sky, top, smoothstep(0.55, 1.0, t));
-  sky += vec3(0.20, 0.10, 0.01) * uWarmth * (1.0 - t);
-  fragColor = vec4(sky, 1.0);
+  vec3 top = vec3(0.106, 0.149, 0.278);    // deep indigo zenith
+  vec3 mid = vec3(0.310, 0.337, 0.498);    // #4f5680
+  vec3 low = vec3(0.80, 0.50, 0.36);       // ember horizon
+  vec3 sky = mix(low, mid, smoothstep(0.14, 0.52, t));
+  sky = mix(sky, top, smoothstep(0.52, 1.0, t));
+  // Re-lit valley warms the whole horizon band.
+  sky += vec3(0.26, 0.13, 0.02) * uWarmth * pow(1.0 - t, 1.6);
+  sky += vec3(0.831, 0.533, 0.329) * 0.20 * smoothstep(0.1, 1.0, vXY.x) * pow(1.0 - t, 2.0); // right golden glow #d48854
+  // Layered dusk cloud bands, lit from below by the ember line.
+  float band = sin(vXY.y * 9.0 + sin(vXY.x * 2.6) * 1.4) * 0.5 + 0.5;
+  float band2 = sin(vXY.y * 17.0 - vXY.x * 3.4 + 1.7) * 0.5 + 0.5;
+  float cloudMask = smoothstep(0.45, 0.95, band) * smoothstep(0.85, 0.45, t)
+    * smoothstep(0.05, 0.30, t);
+  vec3 cloudCol = mix(vec3(0.55, 0.38, 0.42), vec3(0.30, 0.30, 0.46), t);
+  sky = mix(sky, cloudCol, cloudMask * 0.38);
+  sky = mix(sky, cloudCol * 1.12, smoothstep(0.6, 1.0, band2) * cloudMask * 0.25);
+  // Early stars pricking through the upper sky.
+  vec2 cell = floor(vec2(vXY.x * 190.0, vXY.y * 120.0));
+  float star = step(0.9975, hash(cell)) * smoothstep(0.45, 0.9, t);
+  sky += vec3(0.85, 0.90, 1.0) * star * 0.75;
+  // Restrained vignette to seat the frame.
+  float vig = 1.0 - 0.16 * pow(length(vXY * vec2(0.72, 1.0)), 2.4);
+  vec3 pano = texture(uSkyTex, vec2(vXY.x * 0.5 + 0.5, vXY.y * 0.5 + 0.5)).rgb;
+  sky = mix(sky, pano * vec3(1.05, 0.98, 1.02), uSkyMix * smoothstep(-0.25, 0.35, vXY.y));
+  fragColor = vec4(sky * vig, 1.0);
 }`;

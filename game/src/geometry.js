@@ -20,23 +20,55 @@ const C = {
   trunk: hex(0x4a3423), snow: hex(0xcfd8ea),
 };
 
+// Material ids sampled in the fragment shader (0 = flat colour only).
+export const MAT = {
+  none: 0, terrain: 1, water: 2, plaster: 3, roof: 4, stone: 5,
+  foliage: 6, wood: 7, sail: 8, rock: 9, particle: 10,
+};
+const MAT_BY_COLOR = [
+  [C.wall, MAT.plaster], [hex(0xcbb894), MAT.plaster], [hex(0xbfb096), MAT.plaster],
+  [hex(0xa89a80), MAT.plaster], [C.roof, MAT.roof], [C.roofBlue, MAT.roof],
+  [C.rock, MAT.rock], [C.stoneDark, MAT.stone], [C.pine, MAT.foliage],
+  [hex(0x27594c), MAT.foliage], [hex(0x2f6a54), MAT.foliage],
+  [hex(0x2a5c4a), MAT.foliage], [hex(0x1c423e), MAT.foliage],
+  [hex(0x3a7a5c), MAT.foliage], [hex(0x2c5f4c), MAT.foliage],
+  [hex(0x38684e), MAT.foliage], [hex(0x42755a), MAT.foliage],
+  [hex(0x5d8a6a), MAT.foliage], [C.timber, MAT.wood], [C.trunk, MAT.wood],
+  [C.sail, MAT.sail], [hex(0xd9c69a), MAT.sail],
+];
+function matForColor(color) {
+  for (const [c, m] of MAT_BY_COLOR) {
+    if (Math.abs(c[0] - color[0]) < 0.004 && Math.abs(c[1] - color[1]) < 0.004
+      && Math.abs(c[2] - color[2]) < 0.004) return m;
+  }
+  return 0;
+}
+
 export class MeshBuilder {
   constructor() { this.data = []; this.count = 0; }
-  vert(x, y, z, color, glow = 0, shade = 1) {
-    this.data.push(x, y, z, color[0] * shade, color[1] * shade, color[2] * shade, glow);
+  vert(x, y, z, color, glow = 0, shade = 1, mat = -1) {
+    this.data.push(x, y, z, color[0] * shade, color[1] * shade, color[2] * shade,
+      glow, mat < 0 ? matForColor(color) : mat);
     this.count++;
   }
-  tri(a, b, c, color, glow = 0, shade = 1) {
-    this.vert(...a, color, glow, shade);
-    this.vert(...b, color, glow, shade);
-    this.vert(...c, color, glow, shade);
+  tri(a, b, c, color, glow = 0, shade = 1, mat = -1) {
+    this.vert(...a, color, glow, shade, mat);
+    this.vert(...b, color, glow, shade, mat);
+    this.vert(...c, color, glow, shade, mat);
   }
-  quad(a, b, c, d, color, glow = 0, shade = 1) {
-    this.tri(a, b, c, color, glow, shade);
-    this.tri(a, c, d, color, glow, shade);
+  quad(a, b, c, d, color, glow = 0, shade = 1, mat = -1) {
+    this.tri(a, b, c, color, glow, shade, mat);
+    this.tri(a, c, d, color, glow, shade, mat);
+  }
+  // Quad with a colour per corner, for smooth terrain blending.
+  quadVC(a, b, c, d, ca, cb, cc, cd, glow = 0, mat = -1) {
+    this.vert(...a, ca, glow, 1, mat); this.vert(...b, cb, glow, 1, mat);
+    this.vert(...c, cc, glow, 1, mat);
+    this.vert(...a, ca, glow, 1, mat); this.vert(...c, cc, glow, 1, mat);
+    this.vert(...d, cd, glow, 1, mat);
   }
   // Axis-aligned or yaw-rotated box centred at (x,y,z).
-  box(x, y, z, w, h, d, color, glow = 0, yaw = 0) {
+  box(x, y, z, w, h, d, color, glow = 0, yaw = 0, mat = -1) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const corner = (lx, ly, lz) => [
       x + lx * cos + lz * sin, y + ly, z - lx * sin + lz * cos,
@@ -50,27 +82,27 @@ export class MeshBuilder {
       [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0.62],
     ];
     for (const [a, b, c, dd, shade] of faces) {
-      this.quad(corner(...a), corner(...b), corner(...c), corner(...dd), color, glow, shade);
+      this.quad(corner(...a), corner(...b), corner(...c), corner(...dd), color, glow, shade, mat);
     }
   }
   // Roof prism: ridge along local x, eaves overhang.
-  roof(x, y, z, w, h, d, color, yaw = 0) {
+  roof(x, y, z, w, h, d, color, yaw = 0, mat = -1) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const p = (lx, ly, lz) => [x + lx * cos + lz * sin, y + ly, z - lx * sin + lz * cos];
     const hw = w / 2, hd = d / 2;
-    this.quad(p(-hw, 0, -hd), p(hw, 0, -hd), p(hw, h, 0), p(-hw, h, 0), color, 0, 0.8);
-    this.quad(p(hw, 0, hd), p(-hw, 0, hd), p(-hw, h, 0), p(hw, h, 0), color, 0, 1.05);
-    this.tri(p(-hw, 0, hd), p(-hw, 0, -hd), p(-hw, h, 0), color, 0, 0.65);
-    this.tri(p(hw, 0, -hd), p(hw, 0, hd), p(hw, h, 0), color, 0, 0.9);
+    this.quad(p(-hw, 0, -hd), p(hw, 0, -hd), p(hw, h, 0), p(-hw, h, 0), color, 0, 0.8, mat);
+    this.quad(p(hw, 0, hd), p(-hw, 0, hd), p(-hw, h, 0), p(hw, h, 0), color, 0, 1.05, mat);
+    this.tri(p(-hw, 0, hd), p(-hw, 0, -hd), p(-hw, h, 0), color, 0, 0.65, mat);
+    this.tri(p(hw, 0, -hd), p(hw, 0, hd), p(hw, h, 0), color, 0, 0.9, mat);
   }
-  cone(x, y, z, r, h, color, glow = 0, sides = 8) {
+  cone(x, y, z, r, h, color, glow = 0, sides = 8, mat = -1) {
     for (let i = 0; i < sides; i++) {
       const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
       const shade = 0.72 + 0.28 * Math.abs(Math.sin(a0 + 0.7));
       this.tri(
         [x + Math.cos(a0) * r, y, z + Math.sin(a0) * r],
         [x + Math.cos(a1) * r, y, z + Math.sin(a1) * r],
-        [x, y + h, z], color, glow, shade,
+        [x, y + h, z], color, glow, shade, mat,
       );
     }
   }
@@ -81,64 +113,90 @@ export class MeshBuilder {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.data), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 24);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 32, 28);
     return { vao, count: this.count };
   }
 }
 
+function terrainColor(x, z, h) {
+  const mixc = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.min(1, Math.max(0, t)));
+  const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
+  const patch = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(z * 0.06) * 2.2)
+    * Math.cos(z * 0.038 - x * 0.02);
+  let color = mixc(hex(0x2e4a66), hex(0x3f635f), patch);       // meadow variation
+  color = mixc(color, hex(0x4c5f84), (h - 14) / 24);            // cold high ground
+  color = mixc(color, hex(0x7d8499), (slope - 1.1) / 2.4);       // exposed rock
+  color = mixc(color, hex(0xd6deee), (h - 46) / 16);            // snow line
+  const riverDist = Math.abs(z - riverZ(x));
+  if (h < 15) color = mixc(color, hex(0x9a8a6c), (13 - riverDist) / 13 * 0.55); // sand bank
+  const fleck = 0.94 + 0.10 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
+  return color.map((v) => v * fleck);
+}
+
 function buildTerrain(mb) {
-  // Far ground skirt so no sky shows through the valley rim.
   mb.quad([-420, -1.5, -320], [420, -1.5, -320], [420, -1.5, 320], [-420, -1.5, 320],
     hex(0x33415e), 0, 1);
-  const step = 4;
+  const step = 2;
   for (let x = VALLEY.xMin; x < VALLEY.xMax; x += step) {
     for (let z = VALLEY.zMin; z < VALLEY.zMax; z += step) {
-      const corners = [[x, z], [x + step, z], [x + step, z + step], [x, z + step]]
-        .map(([cx, cz]) => [cx, terrainHeight(cx, cz), cz]);
-      const hAvg = corners.reduce((s, c) => s + c[1], 0) / 4;
-      const riverDist = Math.abs(z + step / 2 - riverZ(x + step / 2));
-      const mixc = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
-      let color = mixc(C.meadow, hex(0x46587a), Math.min(1, Math.max(0, (hAvg - 12) / 22)));
-      color = mixc(color, C.rock, Math.min(1, Math.max(0, (hAvg - 34) / 26)));
-      if (riverDist < 14 && hAvg < 16) color = mixc(color, hex(0x5d7f96), 0.55);
-      const jitter = 0.96 + 0.07 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
-      mb.quad(corners[0], corners[1], corners[2], corners[3], color, 0, jitter);
+      const pts = [[x, z], [x + step, z], [x + step, z + step], [x, z + step]];
+      const corners = pts.map(([cx, cz]) => [cx, terrainHeight(cx, cz), cz]);
+      const cols = pts.map(([cx, cz], i) => terrainColor(cx, cz, corners[i][1]));
+      mb.quadVC(corners[0], corners[1], corners[2], corners[3],
+        cols[0], cols[1], cols[2], cols[3], 0, MAT.terrain);
     }
   }
-  // River ribbon at water level, catching a pale dusk sheen.
-  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 8) {
-    const z0 = riverZ(x), z1 = riverZ(x + 8);
+  // River ribbon: segmented sheen so the water catches the dusk in bands.
+  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 4) {
+    const z0 = riverZ(x), z1 = riverZ(x + 4);
+    const sheen = 0.5 + 0.5 * Math.sin(x * 0.35);
+    const col = [0.16 + sheen * 0.22, 0.30 + sheen * 0.20, 0.44 + sheen * 0.16];
     mb.quad(
-      [x, VALLEY.waterY + 2.4, z0 - 7], [x + 8, VALLEY.waterY + 2.4, z1 - 7],
-      [x + 8, VALLEY.waterY + 2.4, z1 + 7], [x, VALLEY.waterY + 2.4, z0 + 7],
-      C.water, 0.15, 1.05,
+      [x, VALLEY.waterY + 2.4, z0 - 6.4], [x + 4, VALLEY.waterY + 2.4, z1 - 6.4],
+      [x + 4, VALLEY.waterY + 2.4, z1 + 6.4], [x, VALLEY.waterY + 2.4, z0 + 6.4],
+      col, 0.22 + sheen * 0.25, 1.05, MAT.water,
     );
   }
 }
 
-function buildRoute(mb) {
-  // Golden dashed pilgrim path, slightly above ground, emissive.
+function buildRoute(mb, litLamps) {
+  // Continuous golden pilgrim ribbon: bright where lamps already burn,
+  // a dim blue-grey thread ahead so the road reads as one journey.
   for (let i = 0; i < ROUTE.length - 1; i++) {
     const [ax, az] = ROUTE[i], [bx, bz] = ROUTE[i + 1];
     const len = Math.hypot(bx - ax, bz - az);
-    const steps = Math.floor(len / 3.2);
-    for (let s = 0; s < steps; s++) {
-      if (s % 2 === 1) continue;
-      const t0 = s / steps, t1 = (s + 0.72) / steps;
+    const steps = Math.max(2, Math.floor(len / 2.2));
+    const litSeg = i <= litLamps + 2;
+    for (let sIdx = 0; sIdx < steps; sIdx++) {
+      const t0 = sIdx / steps, t1 = (sIdx + 1) / steps;
       const px = ax + (bx - ax) * t0, pz = az + (bz - az) * t0;
       const qx = ax + (bx - ax) * t1, qz = az + (bz - az) * t1;
-      const dx = (bz - az) / len * 0.85, dz = -(bx - ax) / len * 0.85;
+      const dx = (bz - az) / len, dz = -(bx - ax) / len;
+      const wdt = litSeg ? 1.35 : 0.5; // golden outer halo ribbon
+      const col = litSeg ? hex(0xf5a638) : hex(0x5a6a8c);
+      const glow = litSeg ? 0.34 : 0.12;
       mb.quad(
-        [px - dx, terrainHeight(px, pz) + 0.32, pz - dz],
-        [px + dx, terrainHeight(px, pz) + 0.32, pz + dz],
-        [qx + dx, terrainHeight(qx, qz) + 0.32, qz + dz],
-        [qx - dx, terrainHeight(qx, qz) + 0.32, qz - dz],
-        C.routeGold, 0.55, 1,
+        [px - dx * wdt, terrainHeight(px, pz) + 0.30, pz - dz * wdt],
+        [px + dx * wdt, terrainHeight(px, pz) + 0.30, pz + dz * wdt],
+        [qx + dx * wdt, terrainHeight(qx, qz) + 0.30, qz + dz * wdt],
+        [qx - dx * wdt, terrainHeight(qx, qz) + 0.30, qz - dz * wdt],
+        col, glow, 1,
       );
+      if (litSeg) {  // continuous 1.2 m bright heart-line #fff2bd
+        mb.quad(
+          [px - dx * 0.45, terrainHeight(px, pz) + 0.38, pz - dz * 0.28],
+          [px + dx * 0.45, terrainHeight(px, pz) + 0.38, pz + dz * 0.28],
+          [qx + dx * 0.45, terrainHeight(qx, qz) + 0.38, qz + dz * 0.28],
+          [qx - dx * 0.45, terrainHeight(qx, qz) + 0.38, qz - dz * 0.28],
+          hex(0xfff2bd), 1.15, 1,
+        );
+      }
     }
   }
 }
@@ -151,10 +209,26 @@ function buildTower(mb, tower, lit) {
     const w = 7.5 - i * 1.7;
     const th = height * 0.27;
     mb.box(x, y + th / 2, z, w, th, w, i % 2 ? hex(0xbfb096) : hex(0xa89a80), 0, 0.2);
-    mb.roof(x, y + th, z, w + 2.6, 1.7, w + 2.6, C.roofBlue, 0.2);
+    for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      mb.box(x + ox * w * 0.46, y + th / 2, z + oz * w * 0.46, 0.5, th, 0.5, C.timber, 0, 0.2);
+    }
+    mb.box(x, y + th + 0.28, z, w + 1.1, 0.34, w + 1.1, C.timber, 0, 0.2); // balcony slab
+    for (let rp = -2; rp <= 2; rp++) {
+      mb.box(x + rp * w * 0.22, y + th + 0.85, z + w * 0.55, 0.16, 0.85, 0.16, C.timber, 0, 0.2);
+    }
+    mb.roof(x, y + th + 0.45, z, w + 2.9, 1.85, w + 2.9, C.roofBlue, 0.2);
+    for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      mb.cone(x + ox * (w / 2 + 1.35), y + th + 0.55, z + oz * (w / 2 + 1.35),
+        0.34, 0.9, C.routeGold, lit ? 0.8 : 0.1, 5);  // upturned eave tips
+    }
     // Lit slit windows on each tier.
-    if (lit) {
-      mb.box(x, y + th * 0.55, z + w / 2 + 0.06, 0.9, 1.3, 0.12, C.window, 1.6, 0.2);
+    for (const off of [-w * 0.24, w * 0.24]) {
+      mb.box(x + off, y + th * 0.55, z + w / 2 + 0.06, 0.85, 1.25, 0.12,
+        lit ? C.window : hex(0x39435c), lit ? 1.7 : 0, 0.2);
+      mb.box(x + off, y + th * 0.55, z + w / 2 + 0.14, 0.1, 1.25, 0.06, C.timber, 0, 0.2);
+    }
+    if (lit) {  // hanging banner under the eaves
+      mb.box(x, y + th * 0.42, z + w / 2 + 0.35, 0.8, 1.9, 0.08, hex(0xa03a30), 0.35, 0.2);
     }
     y += th + 0.9;
   }
@@ -187,7 +261,10 @@ function buildLamp(mb, lamp, lit) {
     mb.box(lamp.x + ox, y + 3.15, lamp.z + oz, 0.16, 1.3, 0.16, C.timber);
   }
   mb.roof(lamp.x, y + 3.8, lamp.z, 2.1, 0.8, 2.1, C.roofBlue);
-  if (lit) mb.cone(lamp.x, y + 3.5, lamp.z, 0.5, 1.5, C.towerFire, 2.0, 7);
+  if (lit) {
+    mb.cone(lamp.x, y + 3.5, lamp.z, 0.5, 1.5, C.towerFire, 2.0, 7);
+    mb.box(lamp.x, y + 3.15, lamp.z, 1.7, 1.6, 1.7, hex(0xffd98a), 0.55);
+  }
 }
 
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
@@ -204,6 +281,17 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
       mb.box(wx, y + h * 0.55, wz, 0.95, 1.15, 0.12,
         windowsLit ? C.window : hex(0x39435c), windowsLit ? 1.05 : 0, yaw);
     }
+  }
+  const [chx, chz] = [x + w * 0.3 * cos, z - w * 0.3 * sin];
+  mb.box(chx, y + h + 1.5 * scale, chz, 0.55, 1.7, 0.55, C.rock, 0, yaw);
+  for (let sm = 0; sm < 3; sm++) {  // still dusk smoke puffs
+    mb.box(chx + sm * 0.45, y + h + (2.6 + sm * 0.85) * scale, chz - sm * 0.3,
+      0.7 + sm * 0.4, 0.55 + sm * 0.3, 0.7 + sm * 0.4, hex(0x9aa4bc), 0.06, yaw + sm);
+  }
+  for (let fp = -2; fp <= 2; fp++) {  // front fence
+    const fx = x + fp * 1.5 * cos + (d / 2 + 2.2) * sin;
+    const fz = z - fp * 1.5 * sin + (d / 2 + 2.2) * cos;
+    mb.box(fx, terrainHeight(fx, fz) + 0.55, fz, 0.16, 1.1, 0.16, C.timber, 0, yaw);
   }
   // Door lantern post by every house.
   const dx = x + (w / 2 + 0.8) * cos, dz = z - (w / 2 + 0.8) * sin;
@@ -273,7 +361,7 @@ function buildBridge(mb) {
 function buildNature(mb) {
   const rand = mulberry32(WORLD_SEED);
   let pines = 0;
-  for (let i = 0; i < 900 && pines < 260; i++) {
+  for (let i = 0; i < 1600 && pines < 420; i++) {
     const x = seededRange(rand, -198, 198);
     const z = seededRange(rand, -128, 128);
     const h = terrainHeight(x, z);
@@ -291,14 +379,17 @@ function buildNature(mb) {
     if (nearRoute) continue;
     const clearSpots = [[42, 2], [68, -12], [-24, 8], [-12, 20], [-4, 10], [54, 62], [66, 54]];
     if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) continue;
-    const s = 0.62 + rand() * 0.85;
+    const s = 0.62 + rand() * 0.95;
+    const hue = rand();
+    const pineCol = hue > 0.66 ? hex(0x2a5c4a) : hue > 0.33 ? C.pine : hex(0x1c423e);
     mb.box(x, h + 1.1 * s, z, 0.45 * s, 2.2 * s, 0.45 * s, C.trunk);
-    mb.cone(x, h + 1.8 * s, z, 2.1 * s, 3.6 * s, C.pine, 0, 7);
-    mb.cone(x, h + 3.9 * s, z, 1.55 * s, 3.0 * s, hex(0x27594c), 0, 7);
-    mb.cone(x, h + 5.8 * s, z, 1.0 * s, 2.4 * s, hex(0x2f6a54), 0, 7);
+    mb.cone(x, h + 1.6 * s, z, 2.25 * s, 3.4 * s, pineCol, 0, 8);
+    mb.cone(x, h + 3.4 * s, z, 1.8 * s, 3.0 * s, pineCol, 0, 8);
+    mb.cone(x, h + 5.0 * s, z, 1.3 * s, 2.6 * s, hex(0x2f6a54), 0, 8);
+    mb.cone(x, h + 6.4 * s, z, 0.78 * s, 2.0 * s, hex(0x3a7a5c), 0, 7);
     pines++;
   }
-  for (let i = 0; i < 130; i++) {
+  for (let i = 0; i < 240; i++) {
     const x = seededRange(rand, -196, 196);
     const z = seededRange(rand, -126, 126);
     const h = terrainHeight(x, z);
@@ -306,6 +397,30 @@ function buildNature(mb) {
     const s = 0.6 + rand() * 2.0;
     mb.cone(x, h - 0.2, z, s, s * (0.7 + rand() * 0.7),
       rand() > 0.6 ? C.rock : C.stoneDark, 0, 6);
+  }
+  for (let i = 0; i < 520; i++) {  // bushes and grass tufts
+    const x = seededRange(rand, -196, 196);
+    const z = seededRange(rand, -126, 126);
+    const h = terrainHeight(x, z);
+    if (h < 7 || h > 40) continue;
+    if (Math.abs(z - riverZ(x)) < 8) continue;
+    let nearRoute = false;
+    for (const [rx, rz] of ROUTE) {
+      if (Math.hypot(x - rx, z - rz) < 6) { nearRoute = true; break; }
+    }
+    if (nearRoute) continue;
+    if (rand() > 0.45) {
+      const bs = 0.7 + rand() * 1.1;
+      mb.cone(x, h - 0.1, z, bs, bs * 0.95,
+        rand() > 0.5 ? hex(0x2c5f4c) : hex(0x38684e), 0, 7);
+      mb.cone(x + bs * 0.5, h - 0.1, z + bs * 0.3, bs * 0.65, bs * 0.7,
+        hex(0x42755a), 0, 6);
+    } else {
+      for (let g = 0; g < 3; g++) {
+        mb.cone(x + (rand() - 0.5) * 1.2, h - 0.05, z + (rand() - 0.5) * 1.2,
+          0.32, 0.85 + rand() * 0.7, hex(0x5d8a6a), 0, 5);
+      }
+    }
   }
   // Distant ridge silhouettes ringing the valley.
   for (let i = 0; i < 42; i++) {
@@ -332,6 +447,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   }
   const [mx, mz] = at(0, 0.1);
   mb.box(mx, y + 0.12, mz, 1.15, 0.14, 1.7, hex(0x8a6238), 0, heading);
+  mb.box(mx, y + 0.21, mz, 0.3, 0.06, 1.7, hex(0xa03a30), 0.25, heading);
   // Legs in a riding stance, torso, arms to the sail rope.
   for (const side of [-0.3, 0.3]) {
     const [lx, lz] = at(side, side > 0 ? 0.32 : -0.28);
@@ -364,7 +480,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const foot = [mastX, y + 0.35, mastZ];
   const [clewX, clewZ] = at(sailUp ? -1.55 : -0.7, sailUp ? -0.55 : 0.15);
   const clew = [clewX, y + (sailUp ? 0.85 : 0.55), clewZ];
-  mb.tri(top, foot, clew, C.sail, 0.08, 1.0);
+  mb.tri(top, foot, clew, C.sail, 0.10, 1.02);
   mb.tri(foot, top, clew, hex(0xd9c69a), 0.05, 0.88);
   // Golden wake ribbon trailing the board.
   for (let i = 0; i < 7; i++) {
@@ -381,7 +497,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
 export function buildWorld(state) {
   const mb = new MeshBuilder();
   buildTerrain(mb);
-  buildRoute(mb);
+  buildRoute(mb, state.lamps.filter(Boolean).length);
   buildNature(mb);
   buildBridge(mb);
   const towerTops = TOWERS.map((t, i) => buildTower(mb, t, state.towers[i]));
