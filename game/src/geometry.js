@@ -134,7 +134,7 @@ export class MeshBuilder {
     gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 24);
     gl.enableVertexAttribArray(3);
     gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 32, 28);
-    return { vao, count: this.count };
+    return { vao, buf, count: this.count };
   }
 }
 
@@ -192,22 +192,24 @@ function buildRoute(mb, litLamps) {
       const px = ax + (bx - ax) * t0, pz = az + (bz - az) * t0;
       const qx = ax + (bx - ax) * t1, qz = az + (bz - az) * t1;
       const dx = (bz - az) / len, dz = -(bx - ax) / len;
-      const wdt = litSeg ? 0.72 : 0.34; // amber outer halo ribbon, half width
+      const wdt = litSeg ? 0.54 : 0.27; // 25% slimmer, soft-edged ribbon
       const col = litSeg ? hex(0xd47324) : hex(0x46587e);
+      const edge = col.map((v) => v * 0.30);
       const glow = litSeg ? 0.30 : 0.10;
-      mb.quad(
-        [px - dx * wdt, terrainHeight(px, pz) + 0.30, pz - dz * wdt],
-        [px + dx * wdt, terrainHeight(px, pz) + 0.30, pz + dz * wdt],
-        [qx + dx * wdt, terrainHeight(qx, qz) + 0.30, qz + dz * wdt],
-        [qx - dx * wdt, terrainHeight(qx, qz) + 0.30, qz - dz * wdt],
-        col, glow, 1,
-      );
-      if (litSeg) {  // continuous amber heart-line #ffb338 x0.78, never neon
+      const py0 = terrainHeight(px, pz) + 0.30, py1 = terrainHeight(qx, qz) + 0.30;
+      // Two half-strips: dim feathered edge rising to the bright centre line.
+      mb.quadVC([px - dx * wdt, py0, pz - dz * wdt], [px, py0 + 0.05, pz],
+        [qx, py1 + 0.05, qz], [qx - dx * wdt, py1, qz - dz * wdt],
+        edge, col, col, edge, glow, 0);
+      mb.quadVC([px, py0 + 0.05, pz], [px + dx * wdt, py0, pz + dz * wdt],
+        [qx + dx * wdt, py1, qz + dz * wdt], [qx, py1 + 0.05, qz],
+        col, edge, edge, col, glow, 0);
+      if (litSeg) {  // continuous amber heart-line #ffb338, never neon
         mb.quad(
-          [px - dx * 0.26, terrainHeight(px, pz) + 0.38, pz - dz * 0.26],
-          [px + dx * 0.26, terrainHeight(px, pz) + 0.38, pz + dz * 0.26],
-          [qx + dx * 0.26, terrainHeight(qx, qz) + 0.38, qz + dz * 0.26],
-          [qx - dx * 0.26, terrainHeight(qx, qz) + 0.38, qz - dz * 0.26],
+          [px - dx * 0.19, terrainHeight(px, pz) + 0.38, pz - dz * 0.19],
+          [px + dx * 0.19, terrainHeight(px, pz) + 0.38, pz + dz * 0.19],
+          [qx + dx * 0.19, terrainHeight(qx, qz) + 0.38, qz + dz * 0.19],
+          [qx - dx * 0.19, terrainHeight(qx, qz) + 0.38, qz - dz * 0.19],
           hex(0xffb338), 0.62, 1,
         );
       }
@@ -471,6 +473,14 @@ function buildForeground(mb) {
       hex(0x2c5f4c), 0, 7);
     mb.cone(x - s - 0.4, h - 0.05, z - 0.6, 0.4, 0.95, hex(0x5d8a6a), 0, 5);
   }
+  // Dark framing pines/boulders for the cover's empty lower corners.
+  for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
+    const h = terrainHeight(x, z);
+    mb.box(x, h + 1.4 * s, z, 0.5 * s, 2.8 * s, 0.5 * s, C.trunk);
+    mb.cone(x, h + 2.0 * s, z, 2.5 * s, 3.8 * s, hex(0x173d38), 0, 8);
+    mb.cone(x, h + 4.2 * s, z, 1.9 * s, 3.2 * s, hex(0x1c423e), 0, 8);
+    mb.cone(x, h + 6.0 * s, z, 1.2 * s, 2.4 * s, hex(0x24504a), 0, 7);
+  }
   // Two bridge-head stone lamps framing the village shot.
   buildLamp(mb, { x: -16.5, z: 27.5 }, true);
   buildLamp(mb, { x: 5.5, z: 12.5 }, true);
@@ -508,6 +518,16 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   mb.box(cx, y + 1.42, cz, 0.72, 0.92, 0.42, hex(0x9a7038), 0, heading);
   const [ox, oz] = at(0.38, -0.52);
   mb.box(ox, y + 1.3, oz, 0.08, 0.55, 0.3, C.routeGold, 1.7, heading);
+  // Back face: deep timber frame + glowing oil-level slit #ffcf6b, so the
+  // chest reads as a precision lamp-oil case, never a plain brown box.
+  const [fx, fz] = at(0, -0.75);
+  mb.box(fx, y + 1.42, fz, 0.62, 0.82, 0.07, hex(0x3d2817), 0, heading);
+  const [sx2, sz2] = at(0, -0.80);
+  mb.box(sx2, y + 1.38, sz2, 0.13, 0.60, 0.05, hex(0xffcf6b), 2.1, heading);
+  for (const side of [-0.24, 0.24]) {
+    const [rx2, rz2] = at(side, -0.79);
+    mb.box(rx2, y + 1.42, rz2, 0.07, 0.74, 0.05, hex(0x5a3d2b), 0, heading);
+  }
   const [lx2, lz2] = at(0, -0.78);
   mb.sphere(lx2, y + 1.95, lz2, 0.21, hex(0xffb338), 1.15); // warm lantern core
   // Head and the wide asymmetric hat with a copper bell.
@@ -527,13 +547,18 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const clew = [clewX, y + (sailUp ? 0.85 : 0.55), clewZ];
   mb.tri(top, foot, clew, C.sail, 0.10, 1.02);
   mb.tri(foot, top, clew, hex(0xd9c69a), 0.05, 0.88);
-  // Amber wake trailing the board, fading fast (no stray yellow blocks).
-  for (let i = 0; i < 5; i++) {
-    const back = 1.4 + i * 1.0;
-    const [wx, wz] = at(0, -back);
-    const w = 0.62 - i * 0.10;
-    mb.box(wx, terrainHeight(wx, wz) + 0.35, wz, w, 0.08, 0.8,
-      hex(0xd47324), 0.85 - i * 0.16, heading);
+  // Amber wake: one continuous fading ribbon behind the board.
+  for (let i = 0; i < 6; i++) {
+    const b0 = 1.2 + i * 0.85, b1 = b0 + 0.9;
+    const w0 = 0.34 - i * 0.04, w1 = 0.34 - (i + 1) * 0.04;
+    const fade0 = hex(0xd47324).map((v) => v * (1 - i * 0.15));
+    const fade1 = hex(0xd47324).map((v) => v * (1 - (i + 1) * 0.15));
+    const [ax, az] = at(-w0, -b0), [bx, bz] = at(w0, -b0);
+    const [cx2, cz2] = at(w1, -b1), [dx2, dz2] = at(-w1, -b1);
+    mb.quadVC(
+      [ax, terrainHeight(ax, az) + 0.32, az], [bx, terrainHeight(bx, bz) + 0.32, bz],
+      [cx2, terrainHeight(cx2, cz2) + 0.32, cz2], [dx2, terrainHeight(dx2, dz2) + 0.32, dz2],
+      fade0, fade0, fade1, fade1, 0.8 - i * 0.13, 0);
   }
   return y;
 }

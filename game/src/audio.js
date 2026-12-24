@@ -22,7 +22,9 @@ export function startAudio() {
   src.buffer = buffer; src.loop = true;
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass'; filter.frequency.value = 420;
-  windGain = ctx.createGain(); windGain.gain.value = 0.05;
+  windGain = ctx.createGain();
+  windGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+  windGain.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 2.5);
   src.connect(filter).connect(windGain).connect(ctx.destination);
   src.start();
   for (const [file, vol] of [['assets/audio/valley_ambience.mp3', 0.5],
@@ -32,7 +34,9 @@ export function startAudio() {
       .then((decoded) => {
         const loop = ctx.createBufferSource();
         loop.buffer = decoded; loop.loop = true;
-        const g = ctx.createGain(); g.gain.value = vol;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 3.0); // fade in
         loop.connect(g).connect(ctx.destination);
         loop.start();
       }).catch(() => {});

@@ -9,7 +9,7 @@ import { mulberry32, WORLD_SEED } from './seed.js';
 
 const canvas = document.getElementById('gl');
 const hudCanvas = document.getElementById('hud');
-const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
 const hudCtx = hudCanvas.getContext('2d');
 
 function compile(type, src) {
@@ -77,6 +77,11 @@ function loadTextures() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+      if (aniso) {
+        gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+          Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      }
       texturesReady++;
       if (shot && texturesReady === TEXTURES.length) requestAnimationFrame(frame);
     };
@@ -395,6 +400,7 @@ function playerMesh() {
 }
 function dynamicMesh() {
   const mb = new MeshBuilder();
+  const black3 = [0, 0, 0];
   // Soft additive light columns live in additiveMesh(), never solid cones.
   // Ignition shockwave ring and sparks.
   if (igniteFx) {
@@ -403,12 +409,15 @@ function dynamicMesh() {
     if (age < life) {
       const r = (igniteFx.big ? 18 : 9) * (age / life); // 18 m shockwave ring
       const rand = mulberry32(WORLD_SEED + 99);
-      for (let i = 0; i < 46; i++) {
-        const ang = (i / 46) * Math.PI * 2;
-        const sx = igniteFx.x + Math.cos(ang) * r;
-        const sz = igniteFx.z + Math.sin(ang) * r;
-        mb.box(sx, igniteFx.y - 6 + Math.sin(ang * 2) * 0.5, sz, 1.7, 0.45, 0.7,
-          hex(0xffb338), 1.15, ang);
+      for (let i = 0; i < 64; i++) { // continuous shockwave ribbon, no blocks
+        const a0 = (i / 64) * Math.PI * 2, a1 = ((i + 1) / 64) * Math.PI * 2;
+        const fade = 1 - age / life;
+        const ringCol = hex(0xffb338).map((v) => v * (0.35 + fade * 0.65));
+        const pt = (a, rr) => [igniteFx.x + Math.cos(a) * rr,
+          terrainHeight(igniteFx.x + Math.cos(a) * rr, igniteFx.z + Math.sin(a) * rr) + 0.55,
+          igniteFx.z + Math.sin(a) * rr];
+        mb.quadVC(pt(a0, r - 0.9), pt(a0, r + 0.9), pt(a1, r + 0.9), pt(a1, r - 0.9),
+          black3, ringCol, ringCol, black3, 0.9, 0);
       }
       for (let i = 0; i < 60; i++) {
         const ang = rand() * Math.PI * 2;
@@ -462,8 +471,15 @@ function additiveMesh() {
       const b1 = [tower.x + Math.cos(a1) * 1.55, baseY, tower.z + Math.sin(a1) * 1.55];
       const t1 = [tower.x + Math.cos(a1) * 0.65, baseY + height, tower.z + Math.sin(a1) * 0.65];
       const t0 = [tower.x + Math.cos(a0) * 0.65, baseY + height, tower.z + Math.sin(a0) * 0.65];
-      const dim = amber.map((v) => v * 0.42);
-      mb.quadVC(b0, b1, t1, t0, dim, dim, black, black, 0.10, 0);
+      const dim = amber.map((v) => v * 0.62);
+      mb.quadVC(b0, b1, t1, t0, dim, dim, black, black, 0.85, 0);
+      // Thin bright core #fff3c4 so the column reads as golden light.
+      const core = hex(0xfff3c4).map((v) => v * 0.85);
+      const c0 = [tower.x + Math.cos(a0) * 0.55, baseY, tower.z + Math.sin(a0) * 0.55];
+      const c1 = [tower.x + Math.cos(a1) * 0.55, baseY, tower.z + Math.sin(a1) * 0.55];
+      const ct1 = [tower.x + Math.cos(a1) * 0.22, baseY + height, tower.z + Math.sin(a1) * 0.22];
+      const ct0 = [tower.x + Math.cos(a0) * 0.22, baseY + height, tower.z + Math.sin(a0) * 0.22];
+      mb.quadVC(c0, c1, ct1, ct0, core, core, black, black, 1.0, 0);
     }
   });
   // Ancient-mirror mist: indigo curtain guarding the unlit east until T3 burns.
@@ -559,6 +575,7 @@ function frame(now) {
   }
   if (worldDirty) {
     const built = buildWorld(state);
+    if (worldMesh) { gl.deleteBuffer(worldMesh.buf); gl.deleteVertexArray(worldMesh.vao); }
     worldMesh = built.builder.build(gl);
     worldDirty = false;
   }
@@ -566,14 +583,17 @@ function frame(now) {
   // Sky pass.
   gl.disable(gl.DEPTH_TEST);
   gl.useProgram(skyProg);
-  const skyVao = gl.createVertexArray();
-  gl.bindVertexArray(skyVao);
-  const skyBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
-  gl.bufferData(gl.ARRAY_BUFFER,
-    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  if (!frame.skyVao) { // build once; per-frame buffer churn leaked GPU memory
+    frame.skyVao = gl.createVertexArray();
+    gl.bindVertexArray(frame.skyVao);
+    const skyBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+    gl.bufferData(gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  }
+  gl.bindVertexArray(frame.skyVao);
   gl.uniform1f(uWarmth, litCount().towers / 3);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, skyTexture);
@@ -597,8 +617,14 @@ function frame(now) {
   gl.bindVertexArray(worldMesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, worldMesh.count);
   const dynKey = `${state.towers.join('')}|${state.lamps.join('')}|${igniteFx ? 1 : 0}`;
-  if (!dynamicMesh.cache || dynamicMesh.cache.key !== dynKey || igniteFx) {
-    dynamicMesh.cache = { key: dynKey, mesh: dynamicMesh().build(gl) };
+  const dynTick = igniteFx ? Math.floor(state.time * 20) : 0;
+  if (!dynamicMesh.cache || dynamicMesh.cache.key !== dynKey
+    || dynamicMesh.cache.tick !== dynTick) {
+    if (dynamicMesh.cache) {
+      gl.deleteBuffer(dynamicMesh.cache.mesh.buf);
+      gl.deleteVertexArray(dynamicMesh.cache.mesh.vao);
+    }
+    dynamicMesh.cache = { key: dynKey, tick: dynTick, mesh: dynamicMesh().build(gl) };
   }
   gl.bindVertexArray(dynamicMesh.cache.mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, dynamicMesh.cache.mesh.count);
@@ -611,6 +637,7 @@ function frame(now) {
   const pm = playerMesh().build(gl);
   gl.bindVertexArray(pm.vao);
   gl.drawArrays(gl.TRIANGLES, 0, pm.count);
+  gl.deleteBuffer(pm.buf); gl.deleteVertexArray(pm.vao);
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
   // Additive soft-fx pass (light columns / mist / wind ribbons / glows).
   const addKey = `${state.towers.join('')}|${state.lamps.join('')}`;
@@ -618,9 +645,9 @@ function frame(now) {
     additiveMesh.cache = { key: addKey, mesh: additiveMesh().build(gl) };
   }
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // true additive: gold over indigo stays gold
   gl.depthMask(false);
-  gl.uniform1f(u.uAlpha, 0.5);
+  gl.uniform1f(u.uAlpha, 0.85);
   gl.bindVertexArray(additiveMesh.cache.mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, additiveMesh.cache.mesh.count);
   gl.depthMask(true);

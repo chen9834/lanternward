@@ -131,12 +131,21 @@ export function drawHud(ctx, w, h, view) {
       w / 2, y + ch / 2 + 1);
     ctx.textAlign = 'left';
   }
-  if (view.banner) {
+  if (view.banner) { // modest poster line: smaller, lower, dark backing
+    ctx.font = 'bold 25px "Noto Serif CJK SC", serif';
+    const tw = ctx.measureText(view.banner).width;
+    const bx = (w - tw) / 2 - 22, by = 82;
+    const grad = ctx.createLinearGradient(bx, 0, bx + tw + 44, 0);
+    grad.addColorStop(0, 'rgba(16,22,38,0)');
+    grad.addColorStop(0.18, 'rgba(16,22,38,0.55)');
+    grad.addColorStop(0.82, 'rgba(16,22,38,0.55)');
+    grad.addColorStop(1, 'rgba(16,22,38,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(bx, by - 21, tw + 44, 42);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff4cc';
-    ctx.font = 'bold 34px "Noto Serif CJK SC", serif';
     ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 8;
-    ctx.fillText(view.banner, w / 2, 74);
+    ctx.fillText(view.banner, w / 2, by + 1);
     ctx.shadowBlur = 0;
     ctx.textAlign = 'left';
   }

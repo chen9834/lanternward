@@ -69,6 +69,13 @@ vec3 sampleNrm(int m, vec2 uv) {
   if (m == 6) return texture(uNrmFoliage, uv).rgb;
   return vec3(0.5, 0.5, 1.0);
 }
+float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhash(i), vhash(i + vec2(1, 0)), u.x),
+             mix(vhash(i + vec2(0, 1)), vhash(i + vec2(1, 1)), u.x), u.y);
+}
 void main() {
   vec3 base = vColor;
   int mat = int(vMat + 0.5);
@@ -81,12 +88,13 @@ void main() {
     float bump = 0.60 + nrm.g * 0.80 + (nrm.r - 0.5) * 0.22;
     // Texture carries the surface; vertex colour keeps the dusk palette.
     base = mix(base, tex * (0.34 + base * 0.82), mat == 1 ? 0.60 : 0.72) * bump;
-    if (mat == 1) { // grass-colour speckle so near slopes never read as plastic
-      float sp = fract(sin(dot(floor(vWorld.xz * 2.7), vec2(12.9898, 78.233))) * 43758.5453);
-      float sp2 = fract(sin(dot(floor(vWorld.xz * 0.55), vec2(26.651, 41.317))) * 24634.6345);
-      base *= 0.93 + sp * 0.13;
-      base = mix(base, base * vec3(0.72, 1.10, 0.86), smoothstep(0.55, 0.9, sp2) * 0.45);
-      base = mix(base, base * vec3(1.14, 1.02, 0.66), smoothstep(0.75, 0.98, sp) * 0.30);
+    if (mat == 1) { // soft organic cloud-noise grass, never square mosaic
+      float n1 = vnoise(vWorld.xz * 0.55);
+      float n2 = vnoise(vWorld.xz * 0.16 + 31.7);
+      float n3 = vnoise(vWorld.xz * 1.9 + 7.3);
+      base *= 0.94 + n1 * 0.11 + (n3 - 0.5) * 0.05;
+      base = mix(base, base * vec3(0.74, 1.10, 0.87), smoothstep(0.52, 0.88, n2) * 0.42);
+      base = mix(base, base * vec3(1.13, 1.02, 0.68), smoothstep(0.68, 0.95, n1) * 0.26);
     }
   }
   // Baked valley light map warms ground near the beacon route.
