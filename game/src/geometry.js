@@ -272,7 +272,7 @@ function buildTower(mb, tower, lit) {
 function buildLamp(mb, lamp, lit) {
   COLLIDERS.push({ x: lamp.x, z: lamp.z, r: 0.95 });
   const y = terrainHeight(lamp.x, lamp.z);
-  mb.box(lamp.x, y + 0.35, lamp.z, 1.5, 0.7, 1.5, C.rock);
+  mb.box(lamp.x, y - 0.3, lamp.z, 1.7, 2.0, 1.7, C.rock); // sunk stone base
   mb.box(lamp.x, y + 1.7, lamp.z, 0.55, 2.1, 0.55, C.stoneDark);
   mb.box(lamp.x, y + 3.15, lamp.z, 1.12, 1.1, 1.12,
     lit ? C.lampCore : hex(0x8a93a8), lit ? 1.0 : 0.05);
@@ -297,6 +297,10 @@ export const COLLIDERS = [];
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
   const w = 6 * scale, d = 5 * scale, h = 3.4 * scale;
+  // Stone foundation plinth sunk well below the slope so the house sits
+  // on the terrain on every side — never floating over the downhill edge.
+  mb.box(x, y - 1.1, z, w + 1.0, 3.4, d + 1.0, C.stoneDark, 0, yaw);
+  mb.box(x, y + 0.28, z, w + 1.35, 0.55, d + 1.35, C.rock, 0, yaw);
   mb.box(x, y + h / 2, z, w, h, d, rand() > 0.5 ? C.wall : hex(0xcbb894), 0, yaw);
   mb.roof(x, y + h, z, w + 1.6, 2.0 * scale, d + 1.6,
     rand() > 0.45 ? C.roof : C.roofBlue, yaw);
@@ -352,6 +356,7 @@ function buildVillage(mb, village, windowsLit, time) {
   // Village well / shrine stone at the centre.
   const y = terrainHeight(village.x, village.z);
   COLLIDERS.push({ x: village.x, z: village.z, r: 1.55 });
+  mb.box(village.x, y - 0.6, village.z, 3.0, 2.2, 3.0, C.stoneDark);
   mb.box(village.x, y + 0.8, village.z, 2.2, 1.6, 2.2, C.rock);
   mb.roof(village.x, y + 1.6, village.z, 3.2, 1.1, 3.2, C.roof);
 }
