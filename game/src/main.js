@@ -178,12 +178,29 @@ let camPitchSm = 0.32;
 let camEyeSm = null;
 let camTargetSm = null;
 let frameDt = 1 / 60;
+// Render interpolation between 120 Hz sim states: at a 75 Hz panel the
+// raw sim position advances 1-2 substeps alternately per frame, which
+// read as violent judder holding W (Hao). Render pos lerps prev->curr.
+let simPrev = null;
+let renderAlpha = 1;
+function renderPos() {
+  if (shot || !simPrev) return { x: player.x, z: player.z, heading: player.heading };
+  let dh = player.heading - simPrev.heading;
+  while (dh > Math.PI) dh -= Math.PI * 2;
+  while (dh < -Math.PI) dh += Math.PI * 2;
+  return {
+    x: simPrev.x + (player.x - simPrev.x) * renderAlpha,
+    z: simPrev.z + (player.z - simPrev.z) * renderAlpha,
+    heading: simPrev.heading + dh * renderAlpha,
+  };
+}
 let banner = '';
 let bannerUntil = 0;
 let igniteFx = null; // {x,z,y,t0,big}
 const trailHistory = []; // wake path, newest first, <= 8 m
 let worldMesh = null;
 let waterMesh = null;
+let waterBedMesh = null;
 let litParts = null; // prebuilt lit/unlit variants, built once (v6.5)
 let starMesh = null;
 let additiveParts = null;
@@ -448,10 +465,10 @@ function resetGame(reason = 'api') {
 }
 
 function stepPlayer(dt) {
-  const fwd = [Math.sin(camYaw), Math.cos(camYaw)];
+  const fwd = [Math.sin(camYawSm), Math.cos(camYawSm)]; // rendered basis: no feedback oscillation
   // Screen-right in world xz: lookAt's x axis is up x (eye-target)
   // = (-cos, sin). The mirrored (cos, -sin) made D strafe screen-left.
-  const right = [-Math.cos(camYaw), Math.sin(camYaw)];
+  const right = [-Math.cos(camYawSm), Math.sin(camYawSm)];
   let ix = 0, iz = 0;
   if (keys.KeyW || keys.ArrowUp) { ix += fwd[0]; iz += fwd[1]; }
   if (keys.KeyS || keys.ArrowDown) { ix -= fwd[0]; iz -= fwd[1]; }
@@ -497,7 +514,7 @@ function stepPlayer(dt) {
     let dyaw = player.heading - camYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    camYaw += dyaw * (1 - Math.exp(-dt * 1.6));
+    if (Math.abs(dyaw) > 0.02) camYaw += dyaw * (1 - Math.exp(-dt * 1.1));
   }
   // Valley wind channel: riding the golden route's air stream boosts speed.
   let inWind = false;
@@ -505,10 +522,17 @@ function stepPlayer(dt) {
     const [wx, wz] = routePoint(wi / 40);
     if (Math.hypot(player.x - wx, player.z - wz) < 8) { inWind = true; break; }
   }
-  if (inWind && player.speed > 4) {
-    const wb = 1 - Math.exp(-dt * 0.9);
-    player.vx += (Math.sin(player.heading) * 38 - player.vx) * wb;
-    player.vz += (Math.cos(player.heading) * 38 - player.vz) * wb;
+  player.windBlend = (player.windBlend || 0)
+    + ((inWind && player.speed > 4 ? 1 : 0) - (player.windBlend || 0))
+    * (1 - Math.exp(-dt * 1.4));
+  if (player.windBlend > 0.01) {
+    const wb = (1 - Math.exp(-dt * 0.9)) * player.windBlend;
+    // Cap the gust near current gait speed: the old absolute 38 m/s
+    // target surged walk speed 14->30+ then dumped it at the route
+    // edge -- the violent hold-W judder on the main path (Hao).
+    const gust = maxSpeed + 6;
+    player.vx += (Math.sin(player.heading) * gust - player.vx) * wb;
+    player.vz += (Math.cos(player.heading) * gust - player.vz) * wb;
     if (state.time > (stepPlayer.windBannerAt || 0)) {
       showBanner('山谷风道 · 顺风加速', 1.4);
       stepPlayer.windBannerAt = state.time + 9;
@@ -524,6 +548,7 @@ function stepPlayer(dt) {
   // Solid world: houses, pines, rocks, lamps, bridge rails, towers.
   // Circular colliders push the player out and cancel the inward velocity
   // component, so contact slides along the surface instead of sticking.
+  for (let pass = 0; pass < 2; pass++)
   for (const c of COLLIDERS.concat(LIT_COLLIDERS)) {
     if (c.y0 !== undefined
       && (player.groundY < c.y0 || player.groundY > c.y1)) continue;
@@ -602,8 +627,9 @@ function drawDynMesh(slot, mb) {
 function playerMesh() {
   const mb = new MeshBuilder();
   const bobAmp = 0.05 + Math.min(0.10, player.speed * 0.003);
-  const bob = Math.sin(state.time * (1.6 + player.speed * 0.05)) * bobAmp * 0.55;
-  buildPlayer(mb, player.x, player.z, player.heading, player.sailUp, bob,
+  const bob = Math.sin(state.time * (1.6 + player.speed * 0.05)) * bobAmp * 0.32;
+  const rp = renderPos();
+  buildPlayer(mb, rp.x, rp.z, rp.heading, player.sailUp, bob,
     player.lean, playerGroundY());
   return mb;
 }
@@ -896,6 +922,7 @@ function cameraFor() {
     return { eye, target };
   }
   const py = playerGroundY();
+  const rp = renderPos();
   const dist = 13.5;
   // Lagged follow: yaw/pitch and eye ease toward their targets so turns
   // and mouse-look glide instead of snapping rigidly to the board.
@@ -905,9 +932,9 @@ function cameraFor() {
   camYawSm += dyaw * (1 - Math.exp(-frameDt * 9));
   camPitchSm += (camPitch - camPitchSm) * (1 - Math.exp(-frameDt * 9));
   const eye = [
-    player.x - Math.sin(camYawSm) * Math.cos(camPitchSm) * dist,
+    rp.x - Math.sin(camYawSm) * Math.cos(camPitchSm) * dist,
     py + 2.2 + Math.sin(camPitchSm) * dist,
-    player.z - Math.cos(camYawSm) * Math.cos(camPitchSm) * dist,
+    rp.z - Math.cos(camYawSm) * Math.cos(camPitchSm) * dist,
   ];
   // Camera never sinks into terrain or through a roof.
   eye[1] = Math.max(eye[1], terrainHeight(eye[0], eye[2]) + 1.4);
@@ -916,7 +943,7 @@ function cameraFor() {
       eye[1] = Math.max(eye[1], house.top + 0.9);
     }
   }
-  const target = [player.x, py + 2.4, player.z];
+  const target = [rp.x, py + 2.4, rp.z];
   // Eye/target rigid to the board (yaw already smoothed above): the old
   // second lag stage made the traveller swim/twitch against the camera.
   return { eye, target };
@@ -937,14 +964,22 @@ function frame(now) {
     state.time += dt;
     simAcc = Math.min(simAcc + dt, 0.1);
     const h = 1 / 120;
-    while (simAcc >= h) { stepPlayer(h); simAcc -= h; }
+    while (simAcc >= h) {
+      simPrev = { x: player.x, z: player.z, heading: player.heading };
+      stepPlayer(h); simAcc -= h;
+    }
+    renderAlpha = Math.min(1, simAcc / h);
     // Render height eases over terrain micro-bumps: no vertical twitch.
     if (player.renderY === undefined) player.renderY = player.groundY;
     player.renderY += (player.groundY - player.renderY)
       * (1 - Math.exp(-dt * 10));
   }
   if (!worldMesh) worldMesh = buildStaticWorld().builder.build(gl);
-  if (!waterMesh) waterMesh = buildWater().builder.build(gl);
+  if (!waterMesh) {
+    const water = buildWater();
+    waterMesh = water.builder.build(gl);
+    waterBedMesh = water.bedBuilder.build(gl);
+  }
   if (!litParts) { // all lit/unlit variants once; ignition swaps draws
     const parts = buildLitParts();
     const gpu = (mb) => mb.build(gl);
@@ -1024,11 +1059,13 @@ function frame(now) {
   state.lamps.forEach((lit, i) => drawPart(litParts.lamps[i][lit ? 1 : 0]));
   state.villages.forEach((lit, i) => drawPart(litParts.villages[i][lit ? 1 : 0]));
   drawPart(starMesh);
+  drawPart(waterBedMesh); // opaque pool floor + skirts under the surface
   // The traveller is drawn 1.4x so the silhouette reads at thumbnail size.
   const py = playerGroundY();
   const S = (shot && shot.playerScale) || 1.4;
+  const rp2 = renderPos();
   const model = [S, 0, 0, 0, 0, S, 0, 0, 0, 0, S, 0,
-    player.x * (1 - S), py * (1 - S), player.z * (1 - S), 1];
+    rp2.x * (1 - S), py * (1 - S), rp2.z * (1 - S), 1];
   gl.uniformMatrix4fv(u.uMVP, false, multiply(mvp, model));
   drawDynMesh('player', playerMesh());
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
@@ -1102,6 +1139,7 @@ requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
   get colliders() { return COLLIDERS.concat(LIT_COLLIDERS); },
+  get houseSpots() { return HOUSE_SPOTS; },
   resetLog, groundHeight, bridgeGroundY, playerGroundY,
   get camYaw() { return camYaw; },
   setCam(yaw, pitch) { camYaw = yaw; if (pitch != null) camPitch = pitch; },

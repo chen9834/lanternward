@@ -145,7 +145,7 @@ export class MeshBuilder {
   }
   // Low-poly sphere for rounded heads, lamp cores and boulders.
   sphere(x, y, z, r, color, glow = 0, mat = -1, squash = 1) {
-    const rings = 5, sides = 9;
+    const rings = 7, sides = 13;
     for (let i = 0; i < rings; i++) {
       const p0 = (i / rings) * Math.PI, p1 = ((i + 1) / rings) * Math.PI;
       for (let j = 0; j < sides; j++) {
@@ -182,8 +182,8 @@ function terrainColor(x, z, h) {
   const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
   const patch = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(z * 0.06) * 2.2)
     * Math.cos(z * 0.038 - x * 0.02);
-  let color = mixc(hex(0x2e4f76), hex(0x365f7c), patch * 0.55); // deep indigo meadow, soft patches
-  color = mixc(color, hex(0x40598c), (h - 14) / 24);            // cold high ground
+  let color = mixc(hex(0x39586a), hex(0x41656e), patch * 0.55); // desaturated teal-grey meadow (never royal blue)
+  color = mixc(color, hex(0x4a5c72), (h - 14) / 24);            // cold high ground
   color = mixc(color, hex(0x494c55), (slope - 0.35) / 1.3);       // exposed rock, dark neutral
   color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
@@ -237,42 +237,61 @@ function buildTerrain(mb) {
 // (guarded landmark pads) fade out instead of slicing through terrain.
 export function buildWater() {
   const mb = new MeshBuilder();
-  // Filled valley (Hao): one continuous water body filling the channel
-  // and low ground end to end -- no dry gaps where landmark pads lift
-  // the bed. The surface rides max(pool profile, smoothed bed + 0.75)
-  // like stepped mountain pools, widened to +-12.5 m so it laps the
-  // banks and runs unbroken under the bridge.
+  const bed = new MeshBuilder(); // opaque pool floor + skirts
+  // Filled valley (Hao): one continuous water body end to end, surface
+  // riding the natural bed profile (layout.waterYAt, no datum floor).
+  // Three layers so there is never empty space under the sheet:
+  //  1. opaque pebble pool floor 0.5 m under the surface, full width;
+  //  2. the transparent surface, diving under banks that rise above it;
+  //  3. wet-rock skirts from both edges down into the terrain.
   const offs = [-12.5, -10.5, -8.6, -7.2, -5.8, -4.5, -3.3, -2.2, -1.1, 0,
     1.1, 2.2, 3.3, 4.5, 5.8, 7.2, 8.6, 10.5, 12.5];
-  const bedAt = (xx) => terrainHeight(xx, riverZ(xx));
-  const surfY = (xx) => {
-    let bed = 0;
-    for (let k = -2; k <= 2; k++) bed += bedAt(xx + k * 3.2) / 5;
-    return Math.max(waterYAt(xx), bed + 0.75);
-  };
-  // Per-vertex data rides in colour: r = normalised depth (drives
-  // absorption alpha + foam), g = normalised shore distance.
   const pt = (xx, off) => {
     const z = riverZ(xx) + off;
-    const y = surfY(xx);
-    const depth = Math.max(0, y - terrainHeight(xx, z));
+    const surf = waterYAt(xx);
+    const terr = terrainHeight(xx, z);
+    const depth = Math.max(0, surf - terr);
+    // Bank above water: dive the sheet under the terrain, alpha to 0,
+    // so the shoreline is a true intersection, never a sliced cliff.
+    const dive = Math.min(1, Math.max(0, (terr - surf + 0.15) / 0.8));
     return {
-      p: [xx, y, z], depth,
+      p: [xx, surf - dive * (terr - surf + 0.45), z], terr, surf, depth,
       col: [Math.min(1, depth / 4.2), Math.min(1, Math.abs(off) / 12.5), 0],
-      alpha: Math.min(0.94, 0.16 + depth * 0.30),
+      alpha: Math.min(0.96, 0.42 + depth * 0.26) * (1 - dive),
     };
   };
+  const bedPt = (xx, off) => {
+    const z = riverZ(xx) + off;
+    const surf = waterYAt(xx);
+    const terr = terrainHeight(xx, z);
+    // Pool floor: flat under the surface where the bed drops away,
+    // buried under terrain where the bank rises through it.
+    const y = Math.min(surf - 0.5, terr - 0.25);
+    return [xx, y, z];
+  };
   for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 1.6) {
-    const fade0 = 1, fade1 = 1; // filled: never a dry break in the sheet
     for (let i = 0; i < offs.length - 1; i++) {
       const a = pt(x, offs[i]), b = pt(x + 1.6, offs[i]);
       const c = pt(x + 1.6, offs[i + 1]), d = pt(x, offs[i + 1]);
+      // Pool floor first (opaque, drawn in the same pass under alpha).
+      bed.quadAlpha(bedPt(x, offs[i]), bedPt(x + 1.6, offs[i]),
+        bedPt(x + 1.6, offs[i + 1]), bedPt(x, offs[i + 1]),
+        hex(0x45403a), [1, 1, 1, 1], MAT.rock);
       mb.quadAlpha(a.p, b.p, c.p, d.p, hex(0x1d4468),
-        [a.alpha * fade0, b.alpha * fade1, c.alpha * fade1, d.alpha * fade0],
+        [a.alpha, b.alpha, c.alpha, d.alpha],
         MAT.water, [a.col, b.col, c.col, d.col]);
     }
+    // Edge skirts: wet rock walls closing sheet-to-terrain on both
+    // sides, so no viewpoint ever sees under the water (Hao: 下面空的).
+    for (const off of [-12.5, 12.5]) {
+      const a = pt(x, off), b = pt(x + 1.6, off);
+      const aBot = [a.p[0], a.terr - 1.8, a.p[2]];
+      const bBot = [b.p[0], b.terr - 1.8, b.p[2]];
+      bed.quadAlpha(a.p, b.p, bBot, aBot, hex(0x3c4248), [1, 1, 1, 1], MAT.rock);
+      bed.quadAlpha(b.p, a.p, aBot, bBot, hex(0x343a40), [1, 1, 1, 1], MAT.rock);
+    }
   }
-  return { builder: mb };
+  return { builder: mb, bedBuilder: bed };
 }
 
 function buildRoute(mb, litLamps) {
@@ -384,14 +403,14 @@ function buildTower(mb, tower, lit) {
     }
     y += th + 0.9;
   }
-  colliderSink.push({ x, z, r: 3.4 });
+  colliderSink.push({ x, z, r: 4.7 }); // foundation ring r~5.0: no entry
   const cragRand = mulberry32(WORLD_SEED + x * 13 + z * 7);
   for (let i = 0; i < 9; i++) {
     const ang = (i / 9) * Math.PI * 2 + cragRand() * 0.4;
     const rr = 6.5 + cragRand() * 3.5;
     const rx = x + Math.cos(ang) * rr, rz = z + Math.sin(ang) * rr;
-    colliderSink.push({ x: rx, z: rz, r: 1.3 });
     const cs = 1.3 + cragRand() * 1.3;
+    colliderSink.push({ x: rx, z: rz, r: cs * 0.95 });
     mb.sphere(rx, terrainHeight(rx, rz) + cs * 0.25, rz, cs, C.rock, 0, -1, 0.68);
     mb.sphere(rx + cs * 0.55, terrainHeight(rx, rz) + cs * 0.12, rz + cs * 0.3,
       cs * 0.62, C.stoneDark, 0, -1, 0.6);
@@ -408,7 +427,7 @@ function buildTower(mb, tower, lit) {
 }
 
 function buildLamp(mb, lamp, lit) {
-  colliderSink.push({ x: lamp.x, z: lamp.z, r: 0.95 });
+  colliderSink.push({ x: lamp.x, z: lamp.z, r: 1.05 });
   const y = terrainHeight(lamp.x, lamp.z);
   mb.box(lamp.x, y - 0.3, lamp.z, 1.7, 2.0, 1.7, C.rock); // sunk stone base
   mb.box(lamp.x, y + 1.7, lamp.z, 0.55, 2.1, 0.55, C.stoneDark);
@@ -572,13 +591,15 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   mb.box(chx, wallY + h + 2.5 * scale, chz, 0.82, 0.18, 0.82, C.stoneDark, 0, yaw);
   SMOKE_SPOTS.push([chx, wallY + h + 2.65 * scale, chz]);
   HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: wallY + h + 2.1 * scale });
-  colliderSink.push({ x, z, r: 4.05 * scale }); // covers rect corners: no wall entry
+  colliderSink.push({ x, z, r: 4.45 * scale }); // covers foundation corners + eaves: no wall entry
   // Stone-and-timber front fence: sunk stone feet, posts buried 0.7 m,
   // two sloped rails following the terrain — no floating wooden stakes.
   const fencePts = [];
   for (let fp = -2; fp <= 2; fp++) {
     const [fx, fz] = at(fp * 1.55, d / 2 + 2.6);
     const gy = terrainHeight(fx, fz);
+    // No fence-post colliders: posts 1.55 m apart with r=0.38 sealed
+    // into a wall that wedged the board against the house collider.
     mb.box(fx, gy - 0.25, fz, 0.55, 0.9, 0.55, C.rock, 0, yaw); // stone foot
     mb.box(fx, gy + 0.35, fz, 0.18, 1.9, 0.18, C.timber, 0, yaw); // buried post
     fencePts.push([fx, gy, fz]);
@@ -591,6 +612,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   // Door lantern on a stone-footed post.
   const [dx, dz] = at(w / 2 + 1.0, d / 2 + 0.6);
   const dgy = terrainHeight(dx, dz);
+  colliderSink.push({ x: dx, z: dz, r: 0.42 });
   mb.box(dx, dgy - 0.2, dz, 0.6, 0.8, 0.6, C.rock, 0, yaw);
   mb.box(dx, dgy + 0.9, dz, 0.22, 2.6, 0.22, C.timber);
   mb.box(dx, dgy + 2.35, dz, 0.58, 0.64, 0.58,
@@ -611,18 +633,30 @@ function buildVillager(mb, x, z, yaw, sway) {
 
 function buildVillage(mb, village, windowsLit, time) {
   const rand = mulberry32(WORLD_SEED + village.seed * 7919);
+  const placed = [];
   for (let i = 0; i < village.houses; i++) {
-    const ang = (i / village.houses) * Math.PI * 2 + rand() * 0.5;
-    const dist = 6 + rand() * 11;
-    const hx = village.x + Math.cos(ang) * dist;
-    const hz = village.z + Math.sin(ang) * dist * 0.78;
+    let ang = (i / village.houses) * Math.PI * 2 + rand() * 0.5;
+    let dist = 6 + rand() * 11;
+    let hx = village.x + Math.cos(ang) * dist;
+    let hz = village.z + Math.sin(ang) * dist * 0.78;
+    // Houses never intersect each other or the well (V2 was 6.1 m apart
+    // with 7.8 m wide houses -- wall-through-wall clipping).
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const clear = Math.hypot(hx - village.x, hz - village.z) > 7.5
+        && placed.every(([px, pz]) => Math.hypot(hx - px, hz - pz) > 9.8);
+      if (clear) break;
+      ang += 0.38; dist += 0.7;
+      hx = village.x + Math.cos(ang) * dist;
+      hz = village.z + Math.sin(ang) * dist * 0.78;
+    }
+    placed.push([hx, hz]);
     buildHouse(mb, hx, hz, rand() * 0.7 - 0.35, 0.85 + rand() * 0.45, windowsLit, rand);
   }
   buildVillager(mb, village.x + 2.5, village.z + 3, 2.4, time * 1.3 + village.seed);
   buildVillager(mb, village.x - 3.5, village.z - 1, -0.8, time * 1.1 + village.seed * 2);
   // Village well / shrine stone at the centre.
   const y = terrainHeight(village.x, village.z);
-  colliderSink.push({ x: village.x, z: village.z, r: 1.55 });
+  colliderSink.push({ x: village.x, z: village.z, r: 1.85 });
   mb.box(village.x, y - 0.6, village.z, 3.0, 2.2, 3.0, C.stoneDark);
   mb.box(village.x, y + 0.8, village.z, 2.2, 1.6, 2.2, C.rock);
   mb.roof(village.x, y + 1.6, village.z, 3.2, 1.1, 3.2, C.roof);
@@ -710,6 +744,7 @@ function buildBridge(mb) {
         const pz2 = cz - along * sin + out * cos;
         const gy = terrainHeight(px2, pz2);
         const top = 12.4 - k * 0.9;
+        colliderSink.push({ x: px2, z: pz2, r: 1.05 });
         mb.box(px2, (gy - 1.4 + top) / 2, pz2, 1.9, top - gy + 1.4, 0.8,
           k % 2 ? C.rock : C.stoneDark, 0, yaw + sgn * 0.35);
       }
@@ -772,7 +807,7 @@ function buildNature(mb) {
     if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) continue;
     const s = 0.62 + rand() * 0.95;
     rand(); // keep the seeded stream identical to earlier versions
-    colliderSink.push({ x, z, r: 0.5 * s + 0.15 });
+    colliderSink.push({ x, z, r: 0.8 * s + 0.15 });
     buildPine(mb, x, h, z, s);
     pines++;
   }
@@ -785,7 +820,7 @@ function buildNature(mb) {
       (p) => Math.hypot(x - p.x, z - p.z)
         < (VILLAGES.includes(p) ? 21 : 16))) continue; // never pierce houses
     const s = 0.6 + rand() * 2.0;
-    if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
+    if (s > 0.9) colliderSink.push({ x, z, r: s * 0.92 });
     mb.sphere(x, h - s * 0.18, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
   }
   for (let i = 0; i < 820; i++) {  // bushes and grass tufts
@@ -842,7 +877,7 @@ function buildForeground(mb) {
   for (const [x, z] of spots) {
     const h = terrainHeight(x, z);
     const s = 0.8 + rand() * 1.3;
-    colliderSink.push({ x, z, r: s * 0.9 });
+    colliderSink.push({ x, z, r: s * 1.0 });
     mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
     if (Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h) < 1.0
       && Math.abs(z - riverZ(x)) > 11) mb.cone(x + s + 0.6, terrainHeight(x + s + 0.6, z + 0.5) - 0.75, z + 0.5,
@@ -853,19 +888,19 @@ function buildForeground(mb) {
   // Dark framing pines/boulders for the cover's empty lower corners.
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
     const h = terrainHeight(x, z);
-    colliderSink.push({ x, z, r: 0.55 * s + 0.15 });
+    colliderSink.push({ x, z, r: 0.8 * s + 0.15 });
     buildPine(mb, x, h, z, s, true);
   }
   // Spawn composition: framing pines, boulders and a lit stone lamp so
   // the first frame already reads route -> village -> tower depth.
   for (const [x, z, s] of [[-154, 44, 1.3], [-136, 66, 1.15], [-158, 62, 1.0]]) {
     const h = terrainHeight(x, z);
-    colliderSink.push({ x, z, r: 0.55 * s + 0.15 });
+    colliderSink.push({ x, z, r: 0.8 * s + 0.15 });
     buildPine(mb, x, h, z, s, true);
   }
   for (const [x, z, s] of [[-138, 48, 1.1], [-152, 58, 0.9], [-141, 63, 0.7]]) {
     const h = terrainHeight(x, z);
-    colliderSink.push({ x, z, r: s * 0.9 });
+    colliderSink.push({ x, z, r: s * 1.0 });
     mb.sphere(x, h + s * 0.3, z, s, C.rock, 0, -1, 0.7);
   }
   buildLamp(mb, { x: -140.5, z: 51 }, true);

@@ -20,7 +20,7 @@ export const LAMPS = [
 export const VILLAGES = [
   { id: 'V1', name: '石坂村', x: -110, z: 40, houses: 6, seed: 11 },
   { id: 'V2', name: '渡口集', x: 0, z: 38, houses: 7, seed: 23 },
-  { id: 'V3', name: '松崖居', x: 74, z: 42, houses: 4, seed: 37 },
+  { id: 'V3', name: '松崖居', x: 74, z: 60, houses: 4, seed: 37 }, // z=60: clear of the river bend (was in the channel)
 ];
 
 // The pilgrim route the minimap dashes along: start, lamps and towers in order.
@@ -67,7 +67,10 @@ export function riverBedY(x) {
 // ~0.55 m over the bed where the channel climbs (mountain-stream terraces).
 const WATER_PROFILE = [];
 for (let x = -204; x <= 204; x += 4) {
-  WATER_PROFILE.push(Math.max(VALLEY.waterY + 2.4, riverBedY(x) + 0.55));
+  // No absolute floor: the old 4.4 m datum floated the sheet up to 11 m
+  // above deep reaches (saturated-blue cliff, empty underneath -- Hao
+  // photo). The surface now rides the natural bed everywhere.
+  WATER_PROFILE.push(riverBedY(x) + 0.85);
 }
 for (let pass = 0; pass < 3; pass++) {
   for (let i = 1; i < WATER_PROFILE.length - 1; i++) {
@@ -105,14 +108,17 @@ export function terrainHeight(x, z) {
   // profile, banks rising ~5.8 m at 11 m out. Protected near towers and
   // village centres so landmarks keep their footing; the bridge gorge
   // (between V2 and T2) is carved in full so water flows under the arch.
-  if (riverDist < 11) {
-    const channel = riverBedY(x) + Math.pow(riverDist, 1.65) * 0.11;
+  if (riverDist < 13) {
+    const channel = riverBedY(x) + Math.pow(riverDist, 1.65) * 0.13;
+    // Guard only the landmark cores (tower/village islands); the old
+    // 10-24 m guard left the bridge gorge filled to pad height, so the
+    // river vanished under the arch (Hao: 桥下空).
     let guard = 1;
     for (const p of [...TOWERS, ...VILLAGES]) {
       const d = Math.hypot(x - p.x, z - p.z);
-      guard = Math.min(guard, 0.04 + 0.96 * smoothstep(10, 24, d));
+      guard = Math.min(guard, 0.06 + 0.94 * smoothstep(7, 16, d));
     }
-    const w = (1 - smoothstep(6.5, 11, riverDist)) * guard;
+    const w = (1 - smoothstep(8, 13, riverDist)) * guard;
     if (channel < h) h = h * (1 - w) + channel * w;
   }
   return h;

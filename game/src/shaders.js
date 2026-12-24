@@ -125,8 +125,8 @@ void main() {
       + (nrm.r - 0.5) * (0.34 + nearF * 0.42)
       + (nrm.b - 0.5) * (0.18 + nearF * 0.22);
     // Texture carries the surface; vertex colour keeps the dusk palette.
-    if (mat == 5 || mat == 9) tex = mix(vec3(0.42), tex, 0.66);
-    float texMix = (mat == 1 ? 0.52 : 0.72) + nearF * 0.20;
+    if (mat == 5 || mat == 9) tex = mix(vec3(0.42), tex, 0.46); // soft: no grid print-through
+    float texMix = (mat == 1 ? 0.52 : mat == 9 ? 0.48 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
     if (mat == 2) { // river v6.5: flow streaks + layered reflection/foam
       // vColor.r = normalised depth, vColor.g = shore distance (geometry).
@@ -159,17 +159,17 @@ void main() {
       // Sky reflection: dusk gradient by reflected ray + ember tint, broken
       // by dark bank/tree reflection smears dragged along the current.
       vec3 R = reflect(-V, wN);
-      vec3 skyRef = mix(vec3(0.085, 0.115, 0.165), vec3(0.30, 0.215, 0.185),
+      vec3 skyRef = mix(vec3(0.090, 0.115, 0.150), vec3(0.30, 0.215, 0.185),
         pow(clamp(1.0 - R.y, 0.0, 1.0), 2.2));
       skyRef += vec3(0.20, 0.115, 0.05) * pow(clamp(R.x * -0.5 + 0.5, 0.0, 1.0), 3.0);
       float bankRef = smoothstep(0.45, 0.85,
         vnoise(vec2(vWorld.x * 1.6, vWorld.z * 0.22 - uTime * 0.06)));
       skyRef = mix(skyRef, vec3(0.022, 0.048, 0.052), bankRef * 0.70);
-      skyRef *= 0.58 + streak3 * 0.34 + streak1 * 0.38 + streak2 * 0.20;
+      skyRef *= 0.42 + streak3 * 0.55 + streak1 * 0.62 + streak2 * 0.34; // broken reflection, never flat
       // Depth absorption: teal-green shallows -> desaturated deep channel,
       // with refracted caustic light dancing on the pebble bed.
-      vec3 shallow = vec3(0.032, 0.098, 0.125);
-      vec3 deep = vec3(0.012, 0.046, 0.075);
+      vec3 shallow = vec3(0.030, 0.085, 0.100);
+      vec3 deep = vec3(0.014, 0.042, 0.058);
       vec3 body = mix(shallow, deep, smoothstep(0.15, 2.6, depth));
       float ca = vnoise(vWorld.xz * 2.2 + vec2(uTime * 0.55, uTime * 0.2));
       float ca2 = vnoise(vWorld.xz * 4.6 - vec2(uTime * 0.8, uTime * 0.35));
@@ -179,10 +179,10 @@ void main() {
       // Flow structure in the body itself: bright current threads and dark
       // troughs sliding downstream, strongest in the near field.
       float thread = smoothstep(0.58, 0.92, streak1 * 0.55 + streak2 * 0.45);
-      body *= 0.78 + streak3 * 0.34 + streak1 * 0.22;
-      body += vec3(0.065, 0.095, 0.11) * thread * (0.35 + nearF * 0.65);
+      body *= 0.62 + streak3 * 0.58 + streak1 * 0.42;
+      body += vec3(0.085, 0.115, 0.125) * thread * (0.45 + nearF * 0.75);
       body *= 1.0 - smoothstep(0.75, 0.95, streak2) * 0.18 * nearF;
-      base = mix(body, skyRef * 0.82, clamp(fres * 0.85 + 0.05, 0.0, 0.68));
+      base = mix(body, skyRef * 0.95, clamp(fres * 0.85 + 0.16, 0.0, 0.78));
       // Dusk glint: tight sparkle path + a broad sheen so foreground water
       // facing the camera still catches light instead of going flat.
       vec3 L = normalize(vec3(-0.45, 0.62, 0.64));
@@ -225,7 +225,7 @@ void main() {
       float lich = smoothstep(0.78, 0.96, vnoise(uv * 23.0 + 5.0));
       float crevice = vnoise(uv * 9.0 + 2.0);
       base *= mat == 9 ? 0.66 : 0.82; // boulders/bridge stone read mid-grey
-      base *= 0.72 + crevice * 0.42;   // crevice AO breaks the smooth faces
+      base *= 0.82 + crevice * 0.26;   // crevice AO breaks the smooth faces
       base = mix(base, base * vec3(0.45, 0.85, 0.45), moss * 0.42);
       base = mix(base, vec3(0.38, 0.44, 0.34), lich * 0.22 * nearF);
       if (mat == 9) rockF = 0.75;
@@ -275,15 +275,15 @@ void main() {
         float ao = 0.62 + 0.38 * vnoise(wallUv * vec2(1.3, 1.8) + 5.0);
         vec3 coolBand = vec3(0.125, 0.135, 0.160);
         vec3 warmBand = vec3(0.205, 0.190, 0.180);
-        vec3 rockCol = mix(coolBand, warmBand, bandTint * 0.70);
-        rockCol *= 0.62 + rockTex.g * 0.72;
+        vec3 rockCol = mix(coolBand, warmBand, bandTint * 0.38);
+        rockCol *= 0.78 + rockTex.g * 0.44;
         rockCol *= 0.74 + rockFine.g * 0.55;
         rockCol *= 0.80 + grain * 0.40;
         rockCol *= ao;
-        rockCol *= 1.0 - seam * 0.40;              // dark bedding seams
-        rockCol *= 1.0 + ledge * 0.30;             // lit ledge lips
-        rockCol *= 1.0 - fracture * 0.42;          // fracture streaks
-        rockCol *= 0.82 + joint * 0.36;            // block jointing
+        rockCol *= 1.0 - seam * 0.20;              // dark bedding seams
+        rockCol *= 1.0 + ledge * 0.14;             // lit ledge lips
+        rockCol *= 1.0 - fracture * 0.22;          // fracture streaks
+        rockCol *= 0.90 + joint * 0.20;            // block jointing
         // Scree/moss only where the face eases off, not on the steep part.
         float ease = 1.0 - steep;
         rockCol = mix(rockCol, rockCol * vec3(0.55, 0.85, 0.55),
@@ -309,7 +309,7 @@ void main() {
       base *= 1.0 + ((speck - 0.5) * 0.36 + (patch2 - 0.5) * 0.32)
         * nearF * grassF;
       float lum1 = dot(base, vec3(0.299, 0.587, 0.114));
-      base = mix(base, vec3(lum1) * vec3(0.82, 1.02, 1.22),
+      base = mix(base, vec3(lum1) * vec3(0.88, 1.02, 1.10),
         0.38 * grassF);
     }
   }
@@ -322,8 +322,8 @@ void main() {
   // Cold dusk ambient with a faint warm bounce from the ember horizon.
   // Rock keeps a near-neutral grade: the full cold grade re-blued the
   // canyon walls into smooth blue-grey (v6.4 residual defect).
-  vec3 gradeMul = mix(vec3(0.90, 1.04, 1.34), vec3(1.04, 1.00, 1.10), rockF);
-  vec3 coldAdd = mix(vec3(0.122, 0.180, 0.302) * 0.30,
+  vec3 gradeMul = mix(vec3(0.96, 1.03, 1.16), vec3(1.04, 1.00, 1.08), rockF); // never royal blue
+  vec3 coldAdd = mix(vec3(0.105, 0.145, 0.205) * 0.30,
     vec3(0.045, 0.052, 0.075), rockF);
   if (mat == 2) { // water: neutral grade, never saturated royal blue
     gradeMul = vec3(1.02, 1.04, 1.06);
@@ -382,10 +382,10 @@ void main() {
   float dist = distance(uCam, vWorld);
   float fog = smoothstep(110.0, 380.0, dist);
   float litFog = clamp(uBeacons[10].w + uBeacons[11].w + uBeacons[12].w, 0.0, 1.0);
-  color = mix(color, mix(vec3(0.22, 0.30, 0.50), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.58); // cold fog #1f2e4d, lit #6b4a42
+  color = mix(color, mix(vec3(0.24, 0.31, 0.44), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.58); // cold fog #1f2e4d, lit #6b4a42
   // Brightness floor: cold ground keeps its indigo body; rock floor is
   // neutral so strata seams stay dark instead of lifting to blue.
-  vec3 floorCol = mix(base * vec3(0.42, 0.54, 0.76) + vec3(0.075, 0.095, 0.150),
+  vec3 floorCol = mix(base * vec3(0.46, 0.56, 0.66) + vec3(0.070, 0.090, 0.115),
     base * vec3(0.52, 0.52, 0.58) + vec3(0.028, 0.034, 0.050), rockF);
   if (mat == 2) floorCol = base * vec3(0.55, 0.58, 0.62)
     + vec3(0.012, 0.020, 0.028);
@@ -401,14 +401,14 @@ void main() {
   // Colour grade: gentle saturation + split-tone (cool shadows, warm
   // highlights) for a polished dusk look, then the brightness lift.
   vec3 graded = mat == 2 ? color * 1.10 + vec3(0.006, 0.009, 0.014)
-    : color * 1.24 + vec3(0.014, 0.018, 0.032);
+    : color * 1.13 + vec3(0.010, 0.013, 0.022);
   float lum = dot(graded, vec3(0.299, 0.587, 0.114));
-  graded = mix(vec3(lum), graded, mat == 2 ? 0.86 : 1.14);
+  graded = mix(vec3(lum), graded, mat == 2 ? 0.82 : 1.04);
   graded += mix(vec3(-0.012, 0.004, 0.030), vec3(0.030, 0.012, -0.018),
     smoothstep(0.12, 0.75, lum));
   float wAlpha = mat == 2
-    ? clamp(vGlow * (0.16 + 0.58 * smoothstep(0.0, 1.8, vColor.r * 4.2))
-        + waterFoam * 0.26, 0.0, 0.80)
+    ? clamp(vGlow * (0.46 + 0.52 * smoothstep(0.0, 1.8, vColor.r * 4.2))
+        + waterFoam * 0.26, 0.0, 0.93)
     : uAlpha;
   fragColor = vec4(graded, wAlpha);
 }`;
