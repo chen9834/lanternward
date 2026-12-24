@@ -97,6 +97,9 @@ void main() {
     // Texture carries the surface; vertex colour keeps the dusk palette.
     float texMix = (mat == 1 ? 0.60 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
+    if (mat == 3) { // plaster walls: warm, grounded, fully opaque body
+      base *= vec3(0.94, 0.88, 0.80);
+    }
     if (mat == 6) { // pine needles: fine two-octave speckle near camera
       float nd = vnoise(vWorld.xz * 6.0 + vWorld.y * 3.0);
       float nd2 = vnoise(vWorld.xz * 17.0 - vWorld.y * 5.0);

@@ -305,6 +305,20 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   mb.roof(x, y + h, z, w + 1.6, 2.0 * scale, d + 1.6,
     rand() > 0.45 ? C.roof : C.roofBlue, yaw);
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  // Solid timber framing: corner posts + top/bottom rails on both long
+  // walls, so plaster reads as a real opaque wall, never a pale membrane.
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const px = x + sx * (w / 2) * cos + sz * (d / 2) * sin;
+    const pz = z - sx * (w / 2) * sin + sz * (d / 2) * cos;
+    mb.box(px, y + h / 2, pz, 0.34 * scale, h, 0.34 * scale, C.timber, 0, yaw);
+  }
+  for (const sz of [-1, 1]) {
+    for (const ry of [0.45, h - 0.35]) {
+      const px = x + sz * (d / 2 + 0.05) * sin;
+      const pz = z + sz * (d / 2 + 0.05) * cos;
+      mb.box(px, y + ry * scale, pz, w, 0.3 * scale, 0.18, C.timber, 0, yaw);
+    }
+  }
   for (const sideSign of [1, -1]) {
     for (const off of [-w * 0.26, w * 0.26]) {
       const wx = x + off * cos + sideSign * (d / 2 + 0.07) * sin;
