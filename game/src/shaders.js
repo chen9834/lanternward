@@ -81,7 +81,7 @@ void main() {
   vec3 base = vColor;
   int mat = int(vMat + 0.5);
   if (mat > 0) {
-    float scale = mat == 1 ? 0.30 : mat == 2 ? 0.30 : mat == 8 ? 0.55 : mat == 9 ? 0.38 : 0.34;
+    float scale = mat == 1 ? 0.30 : mat == 2 ? 0.30 : mat == 8 ? 0.55 : mat == 9 ? 0.38 : mat == 6 ? 0.85 : mat == 7 ? 0.65 : 0.34;
     vec2 uv = vec2(vWorld.x + vWorld.z * 0.63, vWorld.y + vWorld.z * 0.41) * scale;
     if (mat == 1 || mat == 2) uv = vWorld.xz * scale;
     vec3 tex = sampleMat(mat, uv);
@@ -97,6 +97,12 @@ void main() {
     // Texture carries the surface; vertex colour keeps the dusk palette.
     float texMix = (mat == 1 ? 0.60 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
+    if (mat == 6) { // pine needles: fine two-octave speckle near camera
+      float nd = vnoise(vWorld.xz * 6.0 + vWorld.y * 3.0);
+      float nd2 = vnoise(vWorld.xz * 17.0 - vWorld.y * 5.0);
+      base *= 0.88 + nd * 0.24 + (nd2 - 0.5) * 0.16 * nearF;
+      base = mix(base, base * vec3(0.72, 1.12, 0.82), smoothstep(0.55, 0.9, nd) * 0.35);
+    }
     if (mat == 1) { // soft organic cloud-noise grass, never square mosaic
       float n1 = vnoise(vWorld.xz * 0.55);
       float n2 = vnoise(vWorld.xz * 0.16 + 31.7);

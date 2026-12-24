@@ -397,6 +397,24 @@ function buildBridge(mb) {
   }
 }
 
+// Layered pine: tapered trunk with root flare and four needle tiers
+// (12-gon, alternating shades) so near trees read as solid modelled
+// foliage, never flat translucent cones.
+function buildPine(mb, x, h, z, s, dark = false) {
+  mb.cone(x, h - 0.15, z, 0.55 * s, 0.9 * s, C.trunk, 0, 8); // root flare
+  mb.box(x, h + 1.1 * s, z, 0.45 * s, 2.2 * s, 0.45 * s, C.trunk);
+  const tiers = dark
+    ? [[2.5, 2.0, 3.8, 0x173d38], [1.9, 4.2, 3.2, 0x1c423e], [1.2, 6.0, 2.4, 0x24504a]]
+    : [[2.25, 1.6, 3.4, 0x1c423e], [1.8, 3.4, 3.0, 0x24504a],
+       [1.3, 5.0, 2.6, 0x2f6a54], [0.78, 6.4, 2.0, 0x3a7a5c]];
+  for (const [r, y0, hh, col] of tiers) {
+    mb.cone(x, h + y0 * s, z, r * s, hh * s, hex(col), 0, 12);
+    // drooping branch skirt under each tier for silhouette depth
+    mb.cone(x, h + (y0 - 0.35) * s, z, r * 1.08 * s, hh * 0.34 * s,
+      hex(0x173d38), 0, 12);
+  }
+}
+
 function buildNature(mb) {
   const rand = mulberry32(WORLD_SEED);
   let pines = 0;
@@ -419,14 +437,9 @@ function buildNature(mb) {
     const clearSpots = [[42, 2], [68, -12], [-24, 8], [-12, 20], [-4, 10], [54, 62], [66, 54]];
     if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) continue;
     const s = 0.62 + rand() * 0.95;
-    const hue = rand();
-    const pineCol = hue > 0.66 ? hex(0x2a5c4a) : hue > 0.33 ? C.pine : hex(0x1c423e);
+    rand(); // keep the seeded stream identical to earlier versions
     COLLIDERS.push({ x, z, r: 0.5 * s + 0.15 });
-    mb.box(x, h + 1.1 * s, z, 0.45 * s, 2.2 * s, 0.45 * s, C.trunk);
-    mb.cone(x, h + 1.6 * s, z, 2.25 * s, 3.4 * s, pineCol, 0, 8);
-    mb.cone(x, h + 3.4 * s, z, 1.8 * s, 3.0 * s, pineCol, 0, 8);
-    mb.cone(x, h + 5.0 * s, z, 1.3 * s, 2.6 * s, hex(0x2f6a54), 0, 8);
-    mb.cone(x, h + 6.4 * s, z, 0.78 * s, 2.0 * s, hex(0x3a7a5c), 0, 7);
+    buildPine(mb, x, h, z, s);
     pines++;
   }
   for (let i = 0; i < 240; i++) {
@@ -495,10 +508,7 @@ function buildForeground(mb) {
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
     const h = terrainHeight(x, z);
     COLLIDERS.push({ x, z, r: 0.55 * s + 0.15 });
-    mb.box(x, h + 1.4 * s, z, 0.5 * s, 2.8 * s, 0.5 * s, C.trunk);
-    mb.cone(x, h + 2.0 * s, z, 2.5 * s, 3.8 * s, hex(0x173d38), 0, 8);
-    mb.cone(x, h + 4.2 * s, z, 1.9 * s, 3.2 * s, hex(0x1c423e), 0, 8);
-    mb.cone(x, h + 6.0 * s, z, 1.2 * s, 2.4 * s, hex(0x24504a), 0, 7);
+    buildPine(mb, x, h, z, s, true);
   }
   // Two bridge-head stone lamps framing the village shot.
   buildLamp(mb, { x: -16.5, z: 27.5 }, true);
