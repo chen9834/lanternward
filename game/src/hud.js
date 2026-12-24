@@ -1,0 +1,148 @@
+// Canvas HUD for LANTERNWARD: circular minimap with the dashed pilgrim
+// route, a task card naming the next tower, title, tutorial and settlement.
+import { TOWERS, LAMPS, VILLAGES, ROUTE } from './layout.js';
+
+const GOLD = '#e5b96a';
+const PANEL = 'rgba(26,34,52,0.88)';
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawMinimap(ctx, state, px, pz) {
+  const cx = 70, cy = 70, r = 54;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = PANEL; ctx.fill();
+  ctx.clip();
+  const mapX = (x) => cx + (x / 200) * (r - 6);
+  const mapY = (z) => cy + (z / 130) * (r - 6);
+  // River hint.
+  ctx.strokeStyle = 'rgba(90,140,180,0.55)'; ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (let x = -200; x <= 200; x += 16) {
+    const z = 34 * Math.sin(x * 0.011 + 0.6) + 12 * Math.sin(x * 0.027);
+    if (x === -200) ctx.moveTo(mapX(x), mapY(z)); else ctx.lineTo(mapX(x), mapY(z));
+  }
+  ctx.stroke();
+  // Dashed golden route.
+  ctx.strokeStyle = '#f5b041'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ROUTE.forEach(([x, z], i) => {
+    if (i === 0) ctx.moveTo(mapX(x), mapY(z)); else ctx.lineTo(mapX(x), mapY(z));
+  });
+  ctx.stroke(); ctx.setLineDash([]);
+  // Villages as warm squares, lamps as dots, towers as diamonds.
+  VILLAGES.forEach((v, i) => {
+    ctx.fillStyle = state.villages[i] ? '#ffca66' : '#5a6a8a';
+    ctx.fillRect(mapX(v.x) - 3, mapY(v.z) - 3, 6, 6);
+  });
+  LAMPS.forEach((lamp, i) => {
+    ctx.beginPath(); ctx.arc(mapX(lamp.x), mapY(lamp.z), 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = state.lamps[i] ? '#ffe9a8' : '#7787a8'; ctx.fill();
+  });
+  TOWERS.forEach((t, i) => {
+    const x = mapX(t.x), y = mapY(t.z);
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 5, y);
+    ctx.closePath();
+    ctx.fillStyle = state.towers[i] ? '#ffb84d' : '#2a3550';
+    ctx.fill(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.4; ctx.stroke();
+  });
+  // Player arrow.
+  ctx.save();
+  ctx.translate(mapX(px), mapY(pz));
+  ctx.rotate(Math.atan2(Math.cos(state.heading), Math.sin(state.heading)) + Math.PI);
+  ctx.beginPath();
+  ctx.moveTo(0, -7); ctx.lineTo(4.5, 5); ctx.lineTo(-4.5, 5); ctx.closePath();
+  ctx.fillStyle = '#fff4cc'; ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 2.4; ctx.stroke();
+}
+
+function drawTaskCard(ctx, w, title, sub) {
+  const cw = 252, ch = 58, x = w - cw - 16, y = 16;
+  roundRect(ctx, x, y, cw, ch, 10);
+  ctx.fillStyle = PANEL; ctx.fill();
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.fillStyle = '#ffb84d';
+  ctx.beginPath(); ctx.arc(x + 24, y + ch / 2, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff4cc';
+  ctx.font = 'bold 21px "Noto Sans CJK SC", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, x + 44, y + 20);
+  ctx.fillStyle = '#c8d2e8';
+  ctx.font = '16px "Noto Sans CJK SC", sans-serif';
+  ctx.fillText(sub, x + 44, y + 43);
+}
+
+export function drawHud(ctx, w, h, view) {
+  ctx.clearRect(0, 0, w, h);
+  drawMinimap(ctx, view.state, view.px, view.pz);
+  if (view.showTitle) {
+    ctx.fillStyle = '#fff4cc';
+    ctx.font = 'bold 30px "Noto Serif CJK SC", serif';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 6;
+    ctx.fillText('燃灯原', 140, 40);
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = GOLD;
+    ctx.fillText('L A N T E R N W A R D', 141, 66);
+    ctx.shadowBlur = 0;
+  }
+  drawTaskCard(ctx, w, view.taskTitle, view.taskSub);
+  if (view.tutorial) {
+    const cw = 430, ch = 92, x = (w - cw) / 2, y = h - ch - 18;
+    roundRect(ctx, x, y, cw, ch, 12);
+    ctx.fillStyle = PANEL; ctx.fill();
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff4cc';
+    ctx.font = 'bold 20px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('新手教程 · 行脚灯匠', w / 2, y + 26);
+    ctx.fillStyle = '#dbe4f5';
+    ctx.font = '17px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('WASD 滑行 · SHIFT 展帆冲刺 · 鼠标拖动看四周', w / 2, y + 54);
+    ctx.fillText('靠近石灯与烽火塔，自动点燃，山谷重明', w / 2, y + 78);
+    ctx.textAlign = 'left';
+  }
+  if (view.banner) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff4cc';
+    ctx.font = 'bold 34px "Noto Serif CJK SC", serif';
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 8;
+    ctx.fillText(view.banner, w / 2, 74);
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'left';
+  }
+  if (view.settlement) {
+    ctx.fillStyle = 'rgba(16,22,38,0.55)';
+    ctx.fillRect(0, 0, w, h);
+    const cw = 460, ch = 196, x = (w - cw) / 2, y = (h - ch) / 2;
+    roundRect(ctx, x, y, cw, ch, 16);
+    ctx.fillStyle = PANEL; ctx.fill();
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff4cc';
+    ctx.font = 'bold 40px "Noto Serif CJK SC", serif';
+    ctx.fillText('山 谷 重 明', w / 2, y + 52);
+    ctx.font = '19px "Noto Sans CJK SC", sans-serif';
+    ctx.fillStyle = '#dbe4f5';
+    ctx.fillText('3/3 烽火塔已燃 · 10/10 石灯长明', w / 2, y + 96);
+    ctx.font = '16px "Noto Sans CJK SC", sans-serif';
+    ctx.fillStyle = '#9fb0cc';
+    ctx.fillText('概念原案：Gemini（Google）', w / 2, y + 130);
+    ctx.fillStyle = GOLD;
+    ctx.font = 'bold 18px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('按 R 再走一程 · 重置山谷', w / 2, y + 164);
+    ctx.textAlign = 'left';
+  }
+}
