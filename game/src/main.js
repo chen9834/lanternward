@@ -4,7 +4,7 @@ import {
   START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight, bridgeGroundY,
 } from './layout.js';
 import {
-  MeshBuilder, buildStaticWorld, buildLitWorld, buildWater, buildPlayer, C, hex,
+  MeshBuilder, buildStaticWorld, buildLitParts, buildWater, buildPlayer, C, hex,
   SMOKE_SPOTS, HOUSE_SPOTS, COLLIDERS, LIT_COLLIDERS,
 } from './geometry.js';
 import {
@@ -183,8 +183,9 @@ let igniteFx = null; // {x,z,y,t0,big}
 const trailHistory = []; // wake path, newest first, <= 8 m
 let worldMesh = null;
 let waterMesh = null;
-let litMesh = null;
-let worldDirty = true;
+let litParts = null; // prebuilt lit/unlit variants, built once (v6.5)
+let starMesh = null;
+let additiveParts = null;
 let startedAt = performance.now();
 let lastResetArm = 0;
 const resetLog = [];
@@ -240,7 +241,6 @@ function igniteCheck() {
     if (state.lamps[i]) return;
     if (Math.hypot(player.x - lamp.x, player.z - lamp.z) < 6.5) {
       state.lamps[i] = true;
-      worldDirty = true;
       saveProgress();
       igniteFx = { x: lamp.x, z: lamp.z, y: terrainHeight(lamp.x, lamp.z) + 3.4, t0: state.time, big: false };
       lampBell(i);
@@ -252,7 +252,6 @@ function igniteCheck() {
     if (Math.hypot(player.x - tower.x, player.z - tower.z) < 11) {
       state.towers[i] = true;
       state.villages[i] = true;
-      worldDirty = true;
       saveProgress();
       igniteFx = {
         x: tower.x, z: tower.z,
@@ -292,7 +291,6 @@ function restoreProgress() {
     player.onBridge = false;
     player.groundY = terrainHeight(player.x, player.z);
     camYaw = d.heading; camYawSm = d.heading;
-    worldDirty = true;
     resetLog.push({ reason: 'restored-after-reload', at: Math.round(performance.now()) });
     return true;
   } catch { return false; }
@@ -446,7 +444,6 @@ function resetGame(reason = 'api') {
   trailHistory.length = 0;
   camYaw = START.heading; camPitch = 0.32;
   startedAt = performance.now();
-  worldDirty = true;
 }
 
 function stepPlayer(dt) {
@@ -794,11 +791,11 @@ function drawPoints(data, mvp, smoke, additive) {
 // Additive pass: soft fading light columns, ancient-mirror mist wall,
 // gold/cyan wind-channel ribbons and lamp glow sprites. Alpha 0.55 -> 0
 // is baked as a colour gradient (additive blending fades to nothing).
-function additiveMesh() {
-  const mb = new MeshBuilder();
-  const amber = hex(0xffb338), deep = hex(0xd47324), black = [0, 0, 0];
-  TOWERS.forEach((tower, i) => {
-    if (!state.towers[i]) return;
+// v6.5: additive pieces prebuilt once; ignition only toggles draws.
+function additiveBuilders() {
+  const amber = hex(0xffb338), black = [0, 0, 0];
+  const towers = TOWERS.map((tower) => {
+    const mb = new MeshBuilder();
     const baseY = tower.baseY + tower.height + 3;
     const sides = 14, height = 32;
     for (let j = 0; j < sides; j++) {
@@ -817,9 +814,11 @@ function additiveMesh() {
       const ct0 = [tower.x + Math.cos(a0) * 0.22, baseY + height, tower.z + Math.sin(a0) * 0.22];
       mb.quadVC(c0, c1, ct1, ct0, core, core, black, black, 1.0, 0);
     }
+    return mb;
   });
   // Ancient-mirror mist: indigo curtain guarding the unlit east until T3 burns.
-  if (!state.towers[2]) {
+  const mistMb = new MeshBuilder();
+  { const mb = mistMb;
     const mist = [0.055, 0.10, 0.24], mistTop = [0.01, 0.02, 0.06];
     for (let z = -86; z < 44; z += 6.5) {
       const x = 72 + Math.sin(z * 0.05) * 7;
@@ -831,6 +830,8 @@ function additiveMesh() {
     }
   }
   // Wind-channel ribbons arcing over the golden route (gold/cyan streams).
+  const windMb = new MeshBuilder();
+  { const mb = windMb;
   for (let i = 0; i < 56; i += 2) {
     const [ax, az] = routePoint(i / 56);
     const [bx, bz] = routePoint((i + 1) / 56);
@@ -844,16 +845,17 @@ function additiveMesh() {
       [ax - nx * 0.55, ay, az - nz * 0.55], [ax + nx * 0.55, ay, az + nz * 0.55],
       [bx + nx * 0.55, by, bz + nz * 0.55], [bx - nx * 0.55, by, bz - nz * 0.55],
       col, col, col, col, 0.35, 0);
-  }
-  // Lamp glow sprites.
-  LAMPS.forEach((lamp, i) => {
-    if (!state.lamps[i]) return;
+  } }
+  // Lamp glow sprites, one prebuilt quad per lamp.
+  const lamps = LAMPS.map((lamp) => {
+    const mb = new MeshBuilder();
     const gy = terrainHeight(lamp.x, lamp.z) + 3.2;
     mb.quad([lamp.x - 1.6, gy - 1.6, lamp.z], [lamp.x + 1.6, gy - 1.6, lamp.z],
       [lamp.x + 1.6, gy + 1.6, lamp.z], [lamp.x - 1.6, gy + 1.6, lamp.z],
       hex(0xffc46b), 0.5, 1, 10);
+    return mb;
   });
-  return mb;
+  return { towers, mist: mistMb, wind: windMb, lamps };
 }
 
 function resize() {
@@ -938,11 +940,25 @@ function frame(now) {
   }
   if (!worldMesh) worldMesh = buildStaticWorld().builder.build(gl);
   if (!waterMesh) waterMesh = buildWater().builder.build(gl);
-  if (worldDirty) { // only the small lit layer rebuilds on ignition
-    const built = buildLitWorld(state);
-    if (litMesh) { gl.deleteBuffer(litMesh.buf); gl.deleteVertexArray(litMesh.vao); }
-    litMesh = built.builder.build(gl);
-    worldDirty = false;
+  if (!litParts) { // all lit/unlit variants once; ignition swaps draws
+    const parts = buildLitParts();
+    const gpu = (mb) => mb.build(gl);
+    litParts = {
+      route: parts.route.map(gpu),
+      towers: parts.towers.map((pair) => pair.map(gpu)),
+      lamps: parts.lamps.map((pair) => pair.map(gpu)),
+      villages: parts.villages.map((pair) => pair.map(gpu)),
+    };
+  }
+  if (!starMesh) starMesh = dynamicMesh().build(gl);
+  if (!additiveParts) {
+    const parts = additiveBuilders();
+    additiveParts = {
+      towers: parts.towers.map((mb) => mb.build(gl)),
+      mist: parts.mist.build(gl),
+      wind: parts.wind.build(gl),
+      lamps: parts.lamps.map((mb) => mb.build(gl)),
+    };
   }
   const w = canvas.width, h = canvas.height;
   // Opaque pass reset (MUST run before gl.clear!): the additive pass leaves
@@ -994,20 +1010,15 @@ function frame(now) {
   gl.uniform1f(u.uFxMode, 0);
   gl.bindVertexArray(worldMesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, worldMesh.count);
-  gl.bindVertexArray(litMesh.vao);
-  gl.drawArrays(gl.TRIANGLES, 0, litMesh.count);
-  const dynKey = `${state.towers.join('')}|${state.lamps.join('')}|${igniteFx ? 1 : 0}`;
-  const dynTick = igniteFx ? Math.floor(state.time * 20) : 0;
-  if (!dynamicMesh.cache || dynamicMesh.cache.key !== dynKey
-    || dynamicMesh.cache.tick !== dynTick) {
-    if (dynamicMesh.cache) {
-      gl.deleteBuffer(dynamicMesh.cache.mesh.buf);
-      gl.deleteVertexArray(dynamicMesh.cache.mesh.vao);
-    }
-    dynamicMesh.cache = { key: dynKey, tick: dynTick, mesh: dynamicMesh().build(gl) };
-  }
-  gl.bindVertexArray(dynamicMesh.cache.mesh.vao);
-  gl.drawArrays(gl.TRIANGLES, 0, dynamicMesh.cache.mesh.count);
+  const drawPart = (mesh) => {
+    gl.bindVertexArray(mesh.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  };
+  drawPart(litParts.route[litCount().lamps]);
+  state.towers.forEach((lit, i) => drawPart(litParts.towers[i][lit ? 1 : 0]));
+  state.lamps.forEach((lit, i) => drawPart(litParts.lamps[i][lit ? 1 : 0]));
+  state.villages.forEach((lit, i) => drawPart(litParts.villages[i][lit ? 1 : 0]));
+  drawPart(starMesh);
   // The traveller is drawn 1.4x so the silhouette reads at thumbnail size.
   const py = playerGroundY();
   const S = (shot && shot.playerScale) || 1.4;
@@ -1043,21 +1054,19 @@ function frame(now) {
   gl.uniform4fv(u.uBeacons, beaconUniforms());
   gl.uniform1f(u.uTime, state.time);
   // Additive soft-fx pass (light columns / mist / wind ribbons / glows).
-  const addKey = `${state.towers.join('')}|${state.lamps.join('')}`;
-  if (!additiveMesh.cache || additiveMesh.cache.key !== addKey) {
-    if (additiveMesh.cache) {
-      gl.deleteBuffer(additiveMesh.cache.mesh.buf);
-      gl.deleteVertexArray(additiveMesh.cache.mesh.vao);
-    }
-    additiveMesh.cache = { key: addKey, mesh: additiveMesh().build(gl) };
-  }
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // true additive: gold over indigo stays gold
   gl.depthMask(false);
   gl.uniform1f(u.uAlpha, 0.85);
   gl.uniform1f(u.uFxMode, 1);
-  gl.bindVertexArray(additiveMesh.cache.mesh.vao);
-  gl.drawArrays(gl.TRIANGLES, 0, additiveMesh.cache.mesh.count);
+  const drawAdd = (mesh) => {
+    gl.bindVertexArray(mesh.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  };
+  state.towers.forEach((lit, i) => { if (lit) drawAdd(additiveParts.towers[i]); });
+  if (!state.towers[2]) drawAdd(additiveParts.mist);
+  drawAdd(additiveParts.wind);
+  state.lamps.forEach((lit, i) => { if (lit) drawAdd(additiveParts.lamps[i]); });
   gl.depthMask(true);
   gl.disable(gl.BLEND);
   gl.uniform1f(u.uAlpha, 1);

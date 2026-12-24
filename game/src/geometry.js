@@ -13,7 +13,7 @@ export function hex(rgb) {
 
 const C = {
   coldGround: hex(0x3c4e70), meadow: hex(0x4a6a86), pine: hex(0x1f4a44),
-  rock: hex(0x7d8499), stoneDark: hex(0x4a5064), roof: hex(0x8a4a3a),
+  rock: hex(0x6b7284), stoneDark: hex(0x4a5064), roof: hex(0x8a4a3a),
   roofBlue: hex(0x3a4a6e), wall: hex(0xc9bda2), timber: hex(0x5a3d2b),
   lampCore: hex(0xfff0b3), towerFire: hex(0xff9d2e), window: hex(0xffca66),
   routeGold: hex(0xffb338), water: hex(0x35607f), sail: hex(0xd9c69a),
@@ -184,7 +184,7 @@ function terrainColor(x, z, h) {
     * Math.cos(z * 0.038 - x * 0.02);
   let color = mixc(hex(0x2e4f76), hex(0x365f7c), patch * 0.55); // deep indigo meadow, soft patches
   color = mixc(color, hex(0x40598c), (h - 14) / 24);            // cold high ground
-  color = mixc(color, hex(0x565e70), (slope - 0.55) / 1.5);       // exposed rock
+  color = mixc(color, hex(0x494c55), (slope - 0.35) / 1.3);       // exposed rock, dark neutral
   color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
   if (riverDist < 13) { // wet pebble riverbed under the transparent water
@@ -944,6 +944,46 @@ export function buildLitWorld(state) {
   LAMPS.forEach((lamp, i) => buildLamp(mb, lamp, state.lamps[i]));
   VILLAGES.forEach((v, i) => buildVillage(mb, v, state.villages[i], state.time));
   return { builder: mb, towerTops };
+}
+
+// v6.5 ignition-spike fix: every lit/unlit variant is built ONCE at load
+// (route x11 by lit-lamp count, tower/lamp/village x2 each). Igniting
+// then only swaps which prebuilt mesh is drawn — zero rebuild, zero GPU
+// re-upload on the ignition frame (was ~60-80 ms CPU + 4.4 MB upload,
+// max frame 66.7 ms on the RX 570). Colliders/smoke/house spots are
+// collected on the first variant of each entity only (snapshot-truncate
+// after later variants, which re-push identical entries).
+export function buildLitParts() {
+  SMOKE_SPOTS.length = 0;
+  HOUSE_SPOTS.length = 0;
+  LIT_COLLIDERS.length = 0;
+  colliderSink = LIT_COLLIDERS;
+  const variant = (buildFn) => {
+    const snap = [SMOKE_SPOTS.length, HOUSE_SPOTS.length, LIT_COLLIDERS.length];
+    const mb = new MeshBuilder();
+    buildFn(mb);
+    return { mb, snap };
+  };
+  const pair = (buildFn) => {
+    const a = variant((mb) => buildFn(mb, false));
+    const b = variant((mb) => buildFn(mb, true));
+    // Second variant re-pushed the same colliders/spots: truncate them.
+    SMOKE_SPOTS.length = b.snap[0];
+    HOUSE_SPOTS.length = b.snap[1];
+    LIT_COLLIDERS.length = b.snap[2];
+    return [a.mb, b.mb];
+  };
+  const route = [];
+  for (let n = 0; n <= 10; n++) {
+    const mb = new MeshBuilder();
+    buildRoute(mb, n);
+    route.push(mb);
+  }
+  const towers = TOWERS.map((t) => pair((mb, lit) => buildTower(mb, t, lit)));
+  const lamps = LAMPS.map((l) => pair((mb, lit) => buildLamp(mb, l, lit)));
+  const villages = VILLAGES.map((v) => pair(
+    (mb, lit) => buildVillage(mb, v, lit, 0)));
+  return { route, towers, lamps, villages };
 }
 export function buildWorld(state) {
   const a = buildStaticWorld();
