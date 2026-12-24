@@ -248,13 +248,13 @@ function buildTower(mb, tower, lit) {
     }
     y += th + 0.9;
   }
-  COLLIDERS.push({ x, z, r: 3.4 });
+  colliderSink.push({ x, z, r: 3.4 });
   const cragRand = mulberry32(WORLD_SEED + x * 13 + z * 7);
   for (let i = 0; i < 9; i++) {
     const ang = (i / 9) * Math.PI * 2 + cragRand() * 0.4;
     const rr = 6.5 + cragRand() * 3.5;
     const rx = x + Math.cos(ang) * rr, rz = z + Math.sin(ang) * rr;
-    COLLIDERS.push({ x: rx, z: rz, r: 1.3 });
+    colliderSink.push({ x: rx, z: rz, r: 1.3 });
     mb.cone(rx, terrainHeight(rx, rz) - 0.4, rz, 1.6 + cragRand() * 1.6,
       2.6 + cragRand() * 3.2, C.rock, 0, 6);
   }
@@ -270,7 +270,7 @@ function buildTower(mb, tower, lit) {
 }
 
 function buildLamp(mb, lamp, lit) {
-  COLLIDERS.push({ x: lamp.x, z: lamp.z, r: 0.95 });
+  colliderSink.push({ x: lamp.x, z: lamp.z, r: 0.95 });
   const y = terrainHeight(lamp.x, lamp.z);
   mb.box(lamp.x, y - 0.3, lamp.z, 1.7, 2.0, 1.7, C.rock); // sunk stone base
   mb.box(lamp.x, y + 1.7, lamp.z, 0.55, 2.1, 0.55, C.stoneDark);
@@ -293,6 +293,8 @@ export const HOUSE_SPOTS = [];
 // Solid-world circular colliders {x,z,r}: houses, pines, rocks, lamps,
 // bridge rails, towers, wells. Rebuilt with the world mesh each state.
 export const COLLIDERS = [];
+export const LIT_COLLIDERS = [];
+let colliderSink = COLLIDERS;
 
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
@@ -332,7 +334,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   // Smoke is a soft point sprite in the renderer (v5), never floating cubes.
   SMOKE_SPOTS.push([chx, y + h + 2.45 * scale, chz]);
   HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: y + h + 2.0 * scale });
-  COLLIDERS.push({ x, z, r: 3.3 * scale });
+  colliderSink.push({ x, z, r: 3.3 * scale });
   for (let fp = -2; fp <= 2; fp++) {  // front fence
     const fx = x + fp * 1.5 * cos + (d / 2 + 2.2) * sin;
     const fz = z - fp * 1.5 * sin + (d / 2 + 2.2) * cos;
@@ -346,7 +348,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
 }
 
 function buildVillager(mb, x, z, yaw, sway) {
-  COLLIDERS.push({ x, z, r: 0.55 });
+  colliderSink.push({ x, z, r: 0.55 });
   const y = terrainHeight(x, z);
   const lean = Math.sin(sway) * 0.05;
   mb.box(x, y + 0.75, z, 0.62, 1.5, 0.4, hex(0x7a4a3a), 0, yaw + lean);
@@ -369,7 +371,7 @@ function buildVillage(mb, village, windowsLit, time) {
   buildVillager(mb, village.x - 3.5, village.z - 1, -0.8, time * 1.1 + village.seed * 2);
   // Village well / shrine stone at the centre.
   const y = terrainHeight(village.x, village.z);
-  COLLIDERS.push({ x: village.x, z: village.z, r: 1.55 });
+  colliderSink.push({ x: village.x, z: village.z, r: 1.55 });
   mb.box(village.x, y - 0.6, village.z, 3.0, 2.2, 3.0, C.stoneDark);
   mb.box(village.x, y + 0.8, village.z, 2.2, 1.6, 2.2, C.rock);
   mb.roof(village.x, y + 1.6, village.z, 3.2, 1.1, 3.2, C.roof);
@@ -386,7 +388,7 @@ function buildBridge(mb) {
     const wx = cx + lx * cos, wz = cz - lx * sin;
     mb.box(wx, y, wz, 2.05, 0.85, 4.6, C.rock, 0, yaw);
     for (const sgn of [1, -1]) { // rail posts + handrail (solid)
-      COLLIDERS.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5 });
+      colliderSink.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5 });
       mb.box(wx + sgn * 2.1 * sin, y + 0.95, wz + sgn * 2.1 * cos,
         0.22, 1.05, 0.22, C.stoneDark, 0, yaw);
       mb.box(wx + sgn * 2.1 * sin, y + 1.5, wz + sgn * 2.1 * cos,
@@ -411,7 +413,7 @@ function buildBridge(mb) {
   }
   for (const end of [-15, 15]) {
     const wx = cx + end * cos, wz = cz - end * sin;
-    COLLIDERS.push({ x: wx, z: wz, r: 2.3 });
+    colliderSink.push({ x: wx, z: wz, r: 2.3 });
     mb.box(wx, 7.5, wz, 3.4, 9, 5.0, C.stoneDark, 0, yaw);
   }
 }
@@ -457,7 +459,7 @@ function buildNature(mb) {
     if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) continue;
     const s = 0.62 + rand() * 0.95;
     rand(); // keep the seeded stream identical to earlier versions
-    COLLIDERS.push({ x, z, r: 0.5 * s + 0.15 });
+    colliderSink.push({ x, z, r: 0.5 * s + 0.15 });
     buildPine(mb, x, h, z, s);
     pines++;
   }
@@ -467,7 +469,7 @@ function buildNature(mb) {
     const h = terrainHeight(x, z);
     if (h < 6) continue;
     const s = 0.6 + rand() * 2.0;
-    if (s > 0.9) COLLIDERS.push({ x, z, r: s * 0.72 });
+    if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
     mb.cone(x, h - 0.2, z, s, s * (0.7 + rand() * 0.7),
       rand() > 0.6 ? C.rock : C.stoneDark, 0, 6);
   }
@@ -517,7 +519,7 @@ function buildForeground(mb) {
   for (const [x, z] of spots) {
     const h = terrainHeight(x, z);
     const s = 0.8 + rand() * 1.3;
-    COLLIDERS.push({ x, z, r: s * 0.9 });
+    colliderSink.push({ x, z, r: s * 0.9 });
     mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
     mb.cone(x + s + 0.6, h - 0.1, z + 0.5, 0.85 + rand() * 0.6, 1.1 + rand() * 0.7,
       hex(0x2c5f4c), 0, 7);
@@ -526,7 +528,7 @@ function buildForeground(mb) {
   // Dark framing pines/boulders for the cover's empty lower corners.
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
     const h = terrainHeight(x, z);
-    COLLIDERS.push({ x, z, r: 0.55 * s + 0.15 });
+    colliderSink.push({ x, z, r: 0.55 * s + 0.15 });
     buildPine(mb, x, h, z, s, true);
   }
   // Two bridge-head stone lamps framing the village shot.
@@ -602,21 +604,37 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0) {
   return y;
 }
 
-// Whole static world for one lighting state. Rebuilt when a beacon changes.
-export function buildWorld(state) {
-  SMOKE_SPOTS.length = 0;
-  HOUSE_SPOTS.length = 0;
+// Static world (terrain/nature/bridge) is built once. The lit layer
+// (route/towers/lamps/villages) rebuilds on ignition — rebuilding the
+// whole world per lamp caused ~400 ms frame spikes on the RX 570.
+export function buildStaticWorld() {
   COLLIDERS.length = 0;
+  colliderSink = COLLIDERS;
   const mb = new MeshBuilder();
   buildTerrain(mb);
-  buildRoute(mb, state.lamps.filter(Boolean).length);
   buildNature(mb);
   buildForeground(mb);
   buildBridge(mb);
+  return { builder: mb };
+}
+export function buildLitWorld(state) {
+  SMOKE_SPOTS.length = 0;
+  HOUSE_SPOTS.length = 0;
+  LIT_COLLIDERS.length = 0;
+  colliderSink = LIT_COLLIDERS;
+  const mb = new MeshBuilder();
+  buildRoute(mb, state.lamps.filter(Boolean).length);
   const towerTops = TOWERS.map((t, i) => buildTower(mb, t, state.towers[i]));
   LAMPS.forEach((lamp, i) => buildLamp(mb, lamp, state.lamps[i]));
   VILLAGES.forEach((v, i) => buildVillage(mb, v, state.villages[i], state.time));
   return { builder: mb, towerTops };
+}
+export function buildWorld(state) {
+  const a = buildStaticWorld();
+  const b = buildLitWorld(state);
+  a.builder.data.push(...b.builder.data);
+  a.builder.count += b.builder.count;
+  return { builder: a.builder, towerTops: b.towerTops };
 }
 
 export { C };

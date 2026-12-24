@@ -2,8 +2,8 @@
 // stone lamps and beacon towers, storyboard cameras for the four screenshots.
 import { START, TOWERS, LAMPS, terrainHeight, routePoint } from './layout.js';
 import {
-  MeshBuilder, buildWorld, buildPlayer, C, hex, SMOKE_SPOTS, HOUSE_SPOTS,
-  COLLIDERS,
+  MeshBuilder, buildStaticWorld, buildLitWorld, buildPlayer, C, hex,
+  SMOKE_SPOTS, HOUSE_SPOTS, COLLIDERS, LIT_COLLIDERS,
 } from './geometry.js';
 import {
   VERT_SRC, FRAG_SRC, SKY_VERT, SKY_FRAG, POINT_VERT, POINT_FRAG,
@@ -173,6 +173,7 @@ let bannerUntil = 0;
 let igniteFx = null; // {x,z,y,t0,big}
 const trailHistory = []; // wake path, newest first, <= 8 m
 let worldMesh = null;
+let litMesh = null;
 let worldDirty = true;
 let startedAt = performance.now();
 
@@ -441,7 +442,7 @@ function stepPlayer(dt) {
   // Solid world: houses, pines, rocks, lamps, bridge rails, towers.
   // Circular colliders push the player out and cancel the inward velocity
   // component, so contact slides along the surface instead of sticking.
-  for (const c of COLLIDERS) {
+  for (const c of COLLIDERS.concat(LIT_COLLIDERS)) {
     const dx = player.x - c.x, dz = player.z - c.z;
     const rr = c.r + 0.45;
     const d2 = dx * dx + dz * dz;
@@ -482,6 +483,28 @@ function beaconUniforms() {
   return arr;
 }
 
+// Reusable GPU buffers for per-frame meshes (player/wake/points): no
+// create/delete churn each frame, which caused GC/driver hitches.
+const dynSlots = {};
+function drawDynMesh(slot, mb) {
+  let s = dynSlots[slot];
+  if (!s) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    for (let i = 0; i < 4; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, [3, 3, 1, 1][i], gl.FLOAT, false, 32,
+        [0, 12, 24, 28][i]);
+    }
+    s = dynSlots[slot] = { vao, buf };
+  }
+  gl.bindVertexArray(s.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mb.data), gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, mb.count);
+}
 function playerMesh() {
   const mb = new MeshBuilder();
   const bobAmp = 0.05 + Math.min(0.10, player.speed * 0.003);
@@ -637,20 +660,25 @@ function drawPoints(data, mvp, smoke, additive) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const slot = smoke ? 'smoke' : 'spark';
+  let s = dynSlots[slot];
+  if (!s) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
+    s = dynSlots[slot] = { vao, buf };
+  }
+  gl.bindVertexArray(s.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
   gl.drawArrays(gl.POINTS, 0, data.length / 8);
-  gl.deleteBuffer(buf);
-  gl.deleteVertexArray(vao);
   gl.depthMask(true);
   gl.disable(gl.BLEND);
 }
@@ -796,10 +824,11 @@ function frame(now) {
     state.time += dt;
     stepPlayer(dt);
   }
-  if (worldDirty) {
-    const built = buildWorld(state);
-    if (worldMesh) { gl.deleteBuffer(worldMesh.buf); gl.deleteVertexArray(worldMesh.vao); }
-    worldMesh = built.builder.build(gl);
+  if (!worldMesh) worldMesh = buildStaticWorld().builder.build(gl);
+  if (worldDirty) { // only the small lit layer rebuilds on ignition
+    const built = buildLitWorld(state);
+    if (litMesh) { gl.deleteBuffer(litMesh.buf); gl.deleteVertexArray(litMesh.vao); }
+    litMesh = built.builder.build(gl);
     worldDirty = false;
   }
   const w = canvas.width, h = canvas.height;
@@ -852,6 +881,8 @@ function frame(now) {
   gl.uniform1f(u.uFxMode, 0);
   gl.bindVertexArray(worldMesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, worldMesh.count);
+  gl.bindVertexArray(litMesh.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, litMesh.count);
   const dynKey = `${state.towers.join('')}|${state.lamps.join('')}|${igniteFx ? 1 : 0}`;
   const dynTick = igniteFx ? Math.floor(state.time * 20) : 0;
   if (!dynamicMesh.cache || dynamicMesh.cache.key !== dynKey
@@ -870,20 +901,14 @@ function frame(now) {
   const model = [S, 0, 0, 0, 0, S, 0, 0, 0, 0, S, 0,
     player.x * (1 - S), py * (1 - S), player.z * (1 - S), 1];
   gl.uniformMatrix4fv(u.uMVP, false, multiply(mvp, model));
-  const pm = playerMesh().build(gl);
-  gl.bindVertexArray(pm.vao);
-  gl.drawArrays(gl.TRIANGLES, 0, pm.count);
-  gl.deleteBuffer(pm.buf); gl.deleteVertexArray(pm.vao);
+  drawDynMesh('player', playerMesh());
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
   // Alpha ribbons: wake trail + shockwave ring (normal blending).
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
   gl.uniform1f(u.uFxMode, 2);
-  const fxm = fxRibbonMesh().build(gl);
-  gl.bindVertexArray(fxm.vao);
-  gl.drawArrays(gl.TRIANGLES, 0, fxm.count);
-  gl.deleteBuffer(fxm.buf); gl.deleteVertexArray(fxm.vao);
+  drawDynMesh('fx', fxRibbonMesh());
   gl.depthMask(true);
   gl.disable(gl.BLEND);
   gl.uniform1f(u.uFxMode, 0);
@@ -937,7 +962,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
-  colliders: COLLIDERS,
+  get colliders() { return COLLIDERS.concat(LIT_COLLIDERS); },
   get camYaw() { return camYaw; },
   setCam(yaw, pitch) { camYaw = yaw; if (pitch != null) camPitch = pitch; },
   teleport(x, z) { player.x = x; player.z = z; igniteCheck(); questCheck(); },
