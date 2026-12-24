@@ -139,15 +139,16 @@ export function drawHud(ctx, w, h, view) {
   }
   drawTaskCard(ctx, w, view.taskTitle, view.taskSub, view);
   if (view.tutorial) { // single-line translucent strip, never over the player
-    const cw = 640, ch = 34, x = (w - cw) / 2, y = h - ch - 10;
+    const label = '新手教程 · WASD 滑行 · SHIFT 展帆 · 点击锁视角(Esc) · 靠近石灯自动点燃';
+    ctx.font = 'bold 16px "Noto Sans CJK SC", sans-serif';
+    const cw = Math.min(w - 40, ctx.measureText(label).width + 44);
+    const ch = 34, x = (w - cw) / 2, y = h - ch - 10;
     roundRect(ctx, x, y, cw, ch, 10);
     ctx.fillStyle = 'rgba(26,34,52,0.78)'; ctx.fill();
     ctx.strokeStyle = GOLD; ctx.lineWidth = 1.2; ctx.stroke();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff4cc';
-    ctx.font = 'bold 16px "Noto Sans CJK SC", sans-serif';
-    ctx.fillText('新手教程 · WASD 滑行 · SHIFT 展帆 · 点击画面锁定鼠标转视角(Esc退出) · 靠近石灯自动点燃',
-      w / 2, y + ch / 2 + 1);
+    ctx.fillText(label, w / 2, y + ch / 2 + 1);
     ctx.textAlign = 'left';
   }
   if (view.banner) { // modest poster line: smaller, lower, dark backing

@@ -363,8 +363,8 @@ function buildTower(mb, tower, lit) {
     }
     mb.roof(x, y + th + 0.45, z, w + 2.9, 1.85, w + 2.9, C.roofBlue, 0.2);
     for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      mb.cone(x + ox * (w / 2 + 1.35), y + th + 0.55, z + oz * (w / 2 + 1.35),
-        0.34, 0.9, C.routeGold, lit ? 0.8 : 0.1, 5);  // upturned eave tips
+      mb.sphere(x + ox * (w / 2 + 1.3), y + th + 0.72, z + oz * (w / 2 + 1.3),
+        0.2, lit ? C.lampCore : hex(0x9a7a4a), lit ? 0.9 : 0.12);  // soft eave lamp dots
     }
     // Lit slit windows on each tier.
     for (const off of [-w * 0.24, w * 0.24]) {
