@@ -100,7 +100,7 @@ def blend(c1, c2, t):
 
 # --- terrain: dusk meadow with rock patches and dry grass flecks -------------
 def terrain():
-    s = 4096
+    s = 1024  # v3: dense UV tiling beats raw pixels (Gemini review)
     n = fbm(s, 20261224, 7, 4)
     detail = fbm(s, 777, 6, 32)
     rock_mask = np.clip((fbm(s, 4242, 5, 3) - 0.52) * 3.2, 0, 1)
@@ -112,12 +112,12 @@ def terrain():
     grain = fbm(s, 60606, 4, 256)
     img *= (0.88 + grain[..., None] * 0.24)
     save_rgb(img, 'terrain_albedo.jpg', 95)
-    normal_from_height(n * 0.7 + detail * 0.5, 2.2, 'terrain_normal.png', out=2048)
+    normal_from_height(n * 0.7 + detail * 0.5, 2.6, 'terrain_normal.png', out=1024)
 
 
 # --- rock cliff ---------------------------------------------------------------
 def rock():
-    s = 4096
+    s = 1024
     n = fbm(s, 909, 7, 5)
     strata = 0.5 + 0.5 * np.sin(np.linspace(0, 46, s)[:, None] + n * 9)
     img = blend((88, 94, 112), (140, 146, 162), n)
@@ -193,7 +193,7 @@ def wood():
 
 # --- sail cloth with a painted lantern emblem ---------------------------------
 def sail():
-    s = 2048
+    s = 1024
     weave = ((np.indices((s, s)).sum(axis=0) % 4) < 2).astype(np.float32)
     n = fbm(s, 555, 5, 8)
     img = blend((216, 198, 158), (238, 226, 188), n)
@@ -213,7 +213,7 @@ def sail():
 
 # --- dusk sky panorama ---------------------------------------------------------
 def sky():
-    w, h = 8192, 2048
+    w, h = 2048, 1024  # v3: layered dusk cloud sea, not 8K blur
     t = np.linspace(0, 1, h)[:, None].repeat(w, axis=1)
     top = np.array((26, 36, 72), np.float32)
     mid = np.array((78, 86, 128), np.float32)
@@ -225,8 +225,9 @@ def sky():
     cloud = np.asarray(Image.fromarray(
         (fbm(2048, 888, 6, 4) * 255).astype(np.uint8)).resize((w, h),
         Image.BILINEAR)).astype(np.float32) / 255
-    mask = np.clip((cloud - 0.52) * 2.4, 0, 1) * np.clip(1 - abs(t - 0.42) * 2.2, 0, 1)
-    img = blend(img, (146, 104, 112), mask * 0.55)
+    mask = np.clip((cloud - 0.46) * 3.0, 0, 1) * np.clip(1 - abs(t - 0.42) * 2.0, 0, 1)
+    cloud_col = blend((216, 122, 76), (52, 62, 116), np.clip(t * 1.5, 0, 1))
+    img = blend(img, cloud_col, mask * 0.78)
     pil = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
     d = ImageDraw.Draw(pil)
     r = rng(2024)
@@ -249,7 +250,7 @@ def sky():
 
 # --- baked valley map: height shading + warm pools at every beacon ------------
 def baked_map():
-    s = 4096
+    s = 2048
     # Height field mirrored from game/src/layout.js terrainHeight.
     ys, xs = np.mgrid[0:s, 0:s].astype(np.float32)
     x = xs / s * 400 - 200
@@ -291,7 +292,7 @@ def foliage():
     img = blend((24, 58, 48), (58, 116, 84), n)
     img *= (0.72 + needles[..., None] * 0.55)
     save_rgb(img, 'foliage_albedo.jpg', 95)
-    normal_from_height(needles, 2.0, 'foliage_normal.png', out=1024)
+    normal_from_height(needles, 2.0, 'foliage_normal.png', out=512)
 
 
 def water():

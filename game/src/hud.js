@@ -84,7 +84,7 @@ function drawMinimap(ctx, state, px, pz, view) {
 }
 
 function drawTaskCard(ctx, w, title, sub) {
-  const cw = 252, ch = 58, x = w - cw - 16, y = 16;
+  const cw = 276, ch = 58, x = w - cw - 16, y = 16; // +12px right inner padding
   roundRect(ctx, x, y, cw, ch, 10);
   ctx.fillStyle = PANEL; ctx.fill();
   ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.stroke();
@@ -103,30 +103,32 @@ export function drawHud(ctx, w, h, view) {
   ctx.clearRect(0, 0, w, h);
   drawMinimap(ctx, view.state, view.px, view.pz, view);
   if (view.showTitle) {
+    const scrim = ctx.createLinearGradient(0, 0, 430, 0);
+    scrim.addColorStop(0, 'rgba(18,26,48,0.62)');
+    scrim.addColorStop(1, 'rgba(18,26,48,0)');
+    ctx.fillStyle = scrim; ctx.fillRect(0, 0, 430, 104);
     ctx.fillStyle = '#fff4cc';
     ctx.font = 'bold 30px "Noto Serif CJK SC", serif';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 6;
+    ctx.shadowColor = 'rgba(10,16,36,0.95)'; ctx.shadowBlur = 7;
+    ctx.shadowOffsetX = 2; ctx.shadowOffsetY = 2;
     ctx.fillText('燃灯原', 140, 40);
     ctx.font = 'bold 15px sans-serif';
     ctx.fillStyle = GOLD;
     ctx.fillText('L A N T E R N W A R D', 141, 66);
-    ctx.shadowBlur = 0;
+    ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
   }
   drawTaskCard(ctx, w, view.taskTitle, view.taskSub);
-  if (view.tutorial) {
-    const cw = 430, ch = 92, x = (w - cw) / 2, y = h - ch - 18;
-    roundRect(ctx, x, y, cw, ch, 12);
-    ctx.fillStyle = PANEL; ctx.fill();
-    ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.stroke();
+  if (view.tutorial) { // single-line translucent strip, never over the player
+    const cw = 640, ch = 34, x = (w - cw) / 2, y = h - ch - 10;
+    roundRect(ctx, x, y, cw, ch, 10);
+    ctx.fillStyle = 'rgba(26,34,52,0.78)'; ctx.fill();
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 1.2; ctx.stroke();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff4cc';
-    ctx.font = 'bold 20px "Noto Sans CJK SC", sans-serif';
-    ctx.fillText('新手教程 · 行脚灯匠', w / 2, y + 26);
-    ctx.fillStyle = '#dbe4f5';
-    ctx.font = '17px "Noto Sans CJK SC", sans-serif';
-    ctx.fillText('WASD 滑行 · SHIFT 展帆冲刺 · 鼠标拖动看四周', w / 2, y + 54);
-    ctx.fillText('靠近石灯与烽火塔，自动点燃，山谷重明', w / 2, y + 78);
+    ctx.font = 'bold 16px "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('新手教程 · WASD 滑行 · SHIFT 展帆 · 鼠标看四周 · 靠近石灯自动点燃',
+      w / 2, y + ch / 2 + 1);
     ctx.textAlign = 'left';
   }
   if (view.banner) {

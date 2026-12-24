@@ -15,7 +15,7 @@ const C = {
   rock: hex(0x7d8499), stoneDark: hex(0x4a5064), roof: hex(0x8a4a3a),
   roofBlue: hex(0x3a4a6e), wall: hex(0xc9bda2), timber: hex(0x5a3d2b),
   lampCore: hex(0xfff0b3), towerFire: hex(0xff9d2e), window: hex(0xffca66),
-  routeGold: hex(0xf5b041), water: hex(0x35607f), sail: hex(0xe8d9b0),
+  routeGold: hex(0xffb338), water: hex(0x35607f), sail: hex(0xe8d9b0),
   cloth: hex(0xd8d2c5), skin: hex(0xc89878), hat: hex(0xb08a4a),
   trunk: hex(0x4a3423), snow: hex(0xcfd8ea),
 };
@@ -106,6 +106,20 @@ export class MeshBuilder {
       );
     }
   }
+  // Low-poly sphere for rounded heads, lamp cores and boulders.
+  sphere(x, y, z, r, color, glow = 0, mat = -1, squash = 1) {
+    const rings = 5, sides = 9;
+    for (let i = 0; i < rings; i++) {
+      const p0 = (i / rings) * Math.PI, p1 = ((i + 1) / rings) * Math.PI;
+      for (let j = 0; j < sides; j++) {
+        const a0 = (j / sides) * Math.PI * 2, a1 = ((j + 1) / sides) * Math.PI * 2;
+        const pt = (p, a) => [x + Math.sin(p) * Math.cos(a) * r,
+          y + Math.cos(p) * r * squash, z + Math.sin(p) * Math.sin(a) * r];
+        const shade = 0.74 + 0.26 * Math.abs(Math.sin(a0 + 0.6));
+        this.quad(pt(p0, a0), pt(p0, a1), pt(p1, a1), pt(p1, a0), color, glow, shade, mat);
+      }
+    }
+  }
   build(gl) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -129,19 +143,19 @@ function terrainColor(x, z, h) {
   const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
   const patch = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(z * 0.06) * 2.2)
     * Math.cos(z * 0.038 - x * 0.02);
-  let color = mixc(hex(0x2e4a66), hex(0x3f635f), patch);       // meadow variation
-  color = mixc(color, hex(0x4c5f84), (h - 14) / 24);            // cold high ground
-  color = mixc(color, hex(0x7d8499), (slope - 1.1) / 2.4);       // exposed rock
-  color = mixc(color, hex(0xd6deee), (h - 46) / 16);            // snow line
+  let color = mixc(hex(0x2a4a72), hex(0x38657a), patch);       // deep indigo meadow
+  color = mixc(color, hex(0x40598c), (h - 14) / 24);            // cold high ground
+  color = mixc(color, hex(0x5d6a86), (slope - 1.1) / 2.4);       // exposed rock
+  color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
-  if (h < 15) color = mixc(color, hex(0x9a8a6c), (13 - riverDist) / 13 * 0.55); // sand bank
+  if (h < 15) color = mixc(color, hex(0x7a6f58), (13 - riverDist) / 13 * 0.5); // sand bank
   const fleck = 0.94 + 0.10 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
   return color.map((v) => v * fleck);
 }
 
 function buildTerrain(mb) {
   mb.quad([-420, -1.5, -320], [420, -1.5, -320], [420, -1.5, 320], [-420, -1.5, 320],
-    hex(0x33415e), 0, 1);
+    hex(0x1f2e4d), 0, 1);
   const step = 2;
   for (let x = VALLEY.xMin; x < VALLEY.xMax; x += step) {
     for (let z = VALLEY.zMin; z < VALLEY.zMax; z += step) {
@@ -178,9 +192,9 @@ function buildRoute(mb, litLamps) {
       const px = ax + (bx - ax) * t0, pz = az + (bz - az) * t0;
       const qx = ax + (bx - ax) * t1, qz = az + (bz - az) * t1;
       const dx = (bz - az) / len, dz = -(bx - ax) / len;
-      const wdt = litSeg ? 1.35 : 0.5; // golden outer halo ribbon
-      const col = litSeg ? hex(0xf5a638) : hex(0x5a6a8c);
-      const glow = litSeg ? 0.34 : 0.12;
+      const wdt = litSeg ? 0.72 : 0.34; // amber outer halo ribbon, half width
+      const col = litSeg ? hex(0xd47324) : hex(0x46587e);
+      const glow = litSeg ? 0.30 : 0.10;
       mb.quad(
         [px - dx * wdt, terrainHeight(px, pz) + 0.30, pz - dz * wdt],
         [px + dx * wdt, terrainHeight(px, pz) + 0.30, pz + dz * wdt],
@@ -188,13 +202,13 @@ function buildRoute(mb, litLamps) {
         [qx - dx * wdt, terrainHeight(qx, qz) + 0.30, qz - dz * wdt],
         col, glow, 1,
       );
-      if (litSeg) {  // continuous 1.2 m bright heart-line #fff2bd
+      if (litSeg) {  // continuous amber heart-line #ffb338 x0.78, never neon
         mb.quad(
-          [px - dx * 0.45, terrainHeight(px, pz) + 0.38, pz - dz * 0.28],
-          [px + dx * 0.45, terrainHeight(px, pz) + 0.38, pz + dz * 0.28],
-          [qx + dx * 0.45, terrainHeight(qx, qz) + 0.38, qz + dz * 0.28],
-          [qx - dx * 0.45, terrainHeight(qx, qz) + 0.38, qz - dz * 0.28],
-          hex(0xfff2bd), 1.15, 1,
+          [px - dx * 0.26, terrainHeight(px, pz) + 0.38, pz - dz * 0.26],
+          [px + dx * 0.26, terrainHeight(px, pz) + 0.38, pz + dz * 0.26],
+          [qx + dx * 0.26, terrainHeight(qx, qz) + 0.38, qz + dz * 0.26],
+          [qx - dx * 0.26, terrainHeight(qx, qz) + 0.38, qz - dz * 0.26],
+          hex(0xffb338), 0.62, 1,
         );
       }
     }
@@ -263,7 +277,7 @@ function buildLamp(mb, lamp, lit) {
   mb.roof(lamp.x, y + 3.8, lamp.z, 2.1, 0.8, 2.1, C.roofBlue);
   if (lit) {
     mb.cone(lamp.x, y + 3.5, lamp.z, 0.5, 1.5, C.towerFire, 2.0, 7);
-    mb.box(lamp.x, y + 3.15, lamp.z, 1.7, 1.6, 1.7, hex(0xffd98a), 0.55);
+    mb.sphere(lamp.x, y + 3.15, lamp.z, 0.72, hex(0xffc46b), 0.85);
   }
 }
 
@@ -331,17 +345,25 @@ function buildBridge(mb) {
   // Stone arch bridge beside T2, spanning the river bend.
   const cx = -6, cz = 21, yaw = 0.85;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  for (let i = -6; i <= 6; i++) {
-    const t = i / 6;
+  for (let i = -8; i <= 8; i++) { // 16-segment smooth stone arch
+    const t = i / 8;
     const lx = t * 15;
     const y = 11.5 + (1 - t * t) * 4.6;
     const wx = cx + lx * cos, wz = cz - lx * sin;
-    mb.box(wx, y, wz, 2.7, 0.9, 4.6, C.rock, 0, yaw);
-    mb.box(wx + 2.1 * sin, y + 0.85, wz + 2.1 * cos, 2.7, 0.8, 0.4, C.stoneDark, 0, yaw);
-    mb.box(wx - 2.1 * sin, y + 0.85, wz - 2.1 * cos, 2.7, 0.8, 0.4, C.stoneDark, 0, yaw);
+    mb.box(wx, y, wz, 2.05, 0.85, 4.6, C.rock, 0, yaw);
+    for (const sgn of [1, -1]) { // rail posts + handrail
+      mb.box(wx + sgn * 2.1 * sin, y + 0.95, wz + sgn * 2.1 * cos,
+        0.22, 1.05, 0.22, C.stoneDark, 0, yaw);
+      mb.box(wx + sgn * 2.1 * sin, y + 1.5, wz + sgn * 2.1 * cos,
+        2.05, 0.2, 0.34, C.timber, 0, yaw);
+    }
+    if (i % 4 === 0) { // bridge-head lanterns on the rails
+      mb.sphere(wx + 2.1 * sin, y + 1.85, wz + 2.1 * cos, 0.34, C.lampCore, 1.6);
+      mb.sphere(wx - 2.1 * sin, y + 1.85, wz - 2.1 * cos, 0.34, C.lampCore, 1.6);
+    }
   }
-  for (let i = -6; i < 6; i++) {
-    const t0 = i / 6, t1 = (i + 1) / 6;
+  for (let i = -8; i < 8; i++) {
+    const t0 = i / 8, t1 = (i + 1) / 8;
     const y0 = 11.5 + (1 - t0 * t0) * 4.6 - 0.8;
     const y1 = 11.5 + (1 - t1 * t1) * 4.6 - 0.8;
     const ax = cx + t0 * 15 * cos, az = cz - t0 * 15 * sin;
@@ -427,9 +449,31 @@ function buildNature(mb) {
     const ang = (i / 42) * Math.PI * 2;
     const rx = Math.cos(ang) * 265, rz = Math.sin(ang) * 185;
     const h = 46 + rand() * 42;
-    mb.cone(rx, -2, rz, 44 + rand() * 30, h, hex(0x2a3550), 0, 6);
-    mb.cone(rx, h - 14, rz, 13, 14, C.snow, 0, 6);
+    mb.cone(rx, -2, rz, 44 + rand() * 30, h, hex(0x22304f), 0, 6);
+    mb.cone(rx, h - 11, rz, 10, 11, hex(0xaebfdd), 0, 6);
   }
+}
+
+// Foreground dressing where the storyboard cameras look: bridge-head stone
+// lamps, boulders and shrubs so no frame opens on a bare smooth slope.
+function buildForeground(mb) {
+  const spots = [
+    [-18, 8], [-11, 4], [-20, 18], [-8, 26], [4, 4], [-2, 30],
+    [-16, 26], [8, 16], [-24, 12], [2, 34], [-13, 32], [12, 24],
+    [46, -14], [54, -2], [38, -18], [30, 4], [48, 8],
+  ];
+  const rand = mulberry32(WORLD_SEED + 4242);
+  for (const [x, z] of spots) {
+    const h = terrainHeight(x, z);
+    const s = 0.8 + rand() * 1.3;
+    mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
+    mb.cone(x + s + 0.6, h - 0.1, z + 0.5, 0.85 + rand() * 0.6, 1.1 + rand() * 0.7,
+      hex(0x2c5f4c), 0, 7);
+    mb.cone(x - s - 0.4, h - 0.05, z - 0.6, 0.4, 0.95, hex(0x5d8a6a), 0, 5);
+  }
+  // Two bridge-head stone lamps framing the village shot.
+  buildLamp(mb, { x: -16.5, z: 27.5 }, true);
+  buildLamp(mb, { x: 5.5, z: 12.5 }, true);
 }
 
 // The lamp-keeper: wide asymmetric straw hat, square oil chest on the back,
@@ -453,7 +497,7 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
     const [lx, lz] = at(side, side > 0 ? 0.32 : -0.28);
     mb.box(lx, y + 0.52, lz, 0.3, 0.85, 0.34, hex(0x4a3a52), 0, heading);
   }
-  mb.box(px, y + 1.32, pz, 0.78, 0.95, 0.5, C.cloth, 0, heading);
+  mb.sphere(px, y + 1.34, pz, 0.52, C.cloth, 0, -1, 1.05); // rounded torso
   mb.box(px, y + 1.05, pz, 0.84, 0.22, 0.56, hex(0xa03a30), 0, heading);
   for (const side of [-0.52, 0.52]) {
     const [ax, az] = at(side, 0.34);
@@ -465,11 +509,12 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const [ox, oz] = at(0.38, -0.52);
   mb.box(ox, y + 1.3, oz, 0.08, 0.55, 0.3, C.routeGold, 1.7, heading);
   const [lx2, lz2] = at(0, -0.78);
-  mb.box(lx2, y + 1.95, lz2, 0.34, 0.4, 0.34, C.lampCore, 2.2, heading);
+  mb.sphere(lx2, y + 1.95, lz2, 0.21, hex(0xffb338), 1.15); // warm lantern core
   // Head and the wide asymmetric hat with a copper bell.
-  mb.box(px, y + 2.02, pz, 0.44, 0.46, 0.44, C.skin, 0, heading);
+  mb.sphere(px, y + 2.04, pz, 0.30, C.skin, 0); // rounded head
   const [hx, hz] = at(0.1, 0.04);
-  mb.cone(hx, y + 2.22, hz, 0.86, 0.34, C.hat, 0, 10);
+  mb.cone(hx, y + 2.20, hz, 0.88, 0.36, C.hat, 0, 14);
+  mb.sphere(hx, y + 2.30, hz, 0.34, C.hat, 0, -1, 0.62); // domed crown
   const [bx2, bz2] = at(0.82, 0.1);
   mb.box(bx2, y + 2.1, bz2, 0.14, 0.2, 0.14, C.routeGold, 1.2, heading);
   // Mast and triangular paper sail; furled low when not sprinting.
@@ -482,13 +527,13 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const clew = [clewX, y + (sailUp ? 0.85 : 0.55), clewZ];
   mb.tri(top, foot, clew, C.sail, 0.10, 1.02);
   mb.tri(foot, top, clew, hex(0xd9c69a), 0.05, 0.88);
-  // Golden wake ribbon trailing the board.
-  for (let i = 0; i < 7; i++) {
-    const back = 1.3 + i * 1.15;
+  // Amber wake trailing the board, fading fast (no stray yellow blocks).
+  for (let i = 0; i < 5; i++) {
+    const back = 1.4 + i * 1.0;
     const [wx, wz] = at(0, -back);
-    const w = 0.85 - i * 0.09;
-    mb.box(wx, terrainHeight(wx, wz) + 0.4, wz, w, 0.1, 0.95,
-      C.routeGold, 1.5 - i * 0.18, heading);
+    const w = 0.62 - i * 0.10;
+    mb.box(wx, terrainHeight(wx, wz) + 0.35, wz, w, 0.08, 0.8,
+      hex(0xd47324), 0.85 - i * 0.16, heading);
   }
   return y;
 }
@@ -499,6 +544,7 @@ export function buildWorld(state) {
   buildTerrain(mb);
   buildRoute(mb, state.lamps.filter(Boolean).length);
   buildNature(mb);
+  buildForeground(mb);
   buildBridge(mb);
   const towerTops = TOWERS.map((t, i) => buildTower(mb, t, state.towers[i]));
   LAMPS.forEach((lamp, i) => buildLamp(mb, lamp, state.lamps[i]));

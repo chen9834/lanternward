@@ -1,6 +1,6 @@
 // LANTERNWARD main: WebGL2 renderer, wind-board movement, auto-ignition of
 // stone lamps and beacon towers, storyboard cameras for the four screenshots.
-import { START, TOWERS, LAMPS, terrainHeight } from './layout.js';
+import { START, TOWERS, LAMPS, terrainHeight, routePoint } from './layout.js';
 import { MeshBuilder, buildWorld, buildPlayer, C, hex } from './geometry.js';
 import { VERT_SRC, FRAG_SRC, SKY_VERT, SKY_FRAG } from './shaders.js';
 import { drawHud } from './hud.js';
@@ -243,8 +243,9 @@ const SHOTS = {
     towers: [true, true, false],
     lamps: [true, true, true, true, true, true, true, true, true, false],
     villages: [true, true, false],
-    player: { x: 60, z: -6, heading: 2.02, sailUp: true },
-    cam: { back: 17, side: -14, up: 8, ahead: 50, lookUp: 12 },
+    player: { x: -34, z: 14, heading: 1.256, sailUp: true },
+    cam: { back: 11.5, side: -5.5, up: 4.2, ahead: 46, lookUp: 8 },
+    playerScale: 1.85,
     task: { title: '点燃青崖主塔', sub: '2/3 · 133m · 石灯 9/10' },
     title: true, tutorial: false, banner: '',
   },
@@ -252,8 +253,8 @@ const SHOTS = {
     towers: [true, false, false],
     lamps: [true, true, true, true, true, true, false, false, false, false],
     villages: [true, true, false],
-    player: { x: -14, z: 16, heading: 1.25, sailUp: true },
-    cam: { back: 11, side: 6.5, up: 9, ahead: 30, lookUp: 1 }, // ~21 m from V2
+    player: { x: -13, z: 15, heading: 1.08, sailUp: true },
+    cam: { back: 8, side: 5, up: 5.2, ahead: 30, lookUp: 3 }, // ~16 m from bridge head
     task: { title: '支线 · 桥头修灯', sub: '石拱桥旁 · 24m · 石灯 6/10' },
     title: false, tutorial: true, banner: '',
   },
@@ -321,8 +322,10 @@ function resetGame() {
   state.lamps = new Array(10).fill(false);
   state.villages = [false, false, false];
   player.x = START.x; player.z = START.z; player.heading = START.heading;
-  player.vx = 0; player.vz = 0;
-  camYaw = START.heading;
+  player.vx = 0; player.vz = 0; player.speed = 0;
+  questState.bridge = 'open'; questState.bell = 'open';
+  banner = ''; bannerUntil = 0; igniteFx = null;
+  camYaw = START.heading; camPitch = 0.32;
   startedAt = performance.now();
   worldDirty = true;
 }
@@ -347,6 +350,20 @@ function stepPlayer(dt) {
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     player.heading += diff * Math.min(1, dt * 5);
+  }
+  // Valley wind channel: riding the golden route's air stream boosts speed.
+  let inWind = false;
+  for (let wi = 0; wi <= 40; wi++) {
+    const [wx, wz] = routePoint(wi / 40);
+    if (Math.hypot(player.x - wx, player.z - wz) < 8) { inWind = true; break; }
+  }
+  if (inWind && player.speed > 4) {
+    player.vx += Math.sin(player.heading) * 20 * dt;
+    player.vz += Math.cos(player.heading) * 20 * dt;
+    if (state.time > (stepPlayer.windBannerAt || 0)) {
+      showBanner('山谷风道 · 顺风加速', 1.4);
+      stepPlayer.windBannerAt = state.time + 9;
+    }
   }
   const drag = Math.exp(-dt * (sprint ? 0.55 : 0.9));
   player.vx *= drag; player.vz *= drag;
@@ -378,12 +395,7 @@ function playerMesh() {
 }
 function dynamicMesh() {
   const mb = new MeshBuilder();
-  // Light columns over lit towers.
-  TOWERS.forEach((tower, i) => {
-    if (!state.towers[i]) return;
-    const topY = tower.baseY + tower.height + 6;
-    mb.cone(tower.x, topY, tower.z, 2.1, 30, hex(0xd9903a), 0.55, 10);
-  });
+  // Soft additive light columns live in additiveMesh(), never solid cones.
   // Ignition shockwave ring and sparks.
   if (igniteFx) {
     const age = state.time - igniteFx.t0;
@@ -396,7 +408,7 @@ function dynamicMesh() {
         const sx = igniteFx.x + Math.cos(ang) * r;
         const sz = igniteFx.z + Math.sin(ang) * r;
         mb.box(sx, igniteFx.y - 6 + Math.sin(ang * 2) * 0.5, sz, 1.7, 0.45, 0.7,
-          C.routeGold, 2.0, ang);
+          hex(0xffb338), 1.15, ang);
       }
       for (let i = 0; i < 60; i++) {
         const ang = rand() * Math.PI * 2;
@@ -404,18 +416,11 @@ function dynamicMesh() {
         const sy = igniteFx.y + rand() * 12 * (1 - age / life);
         mb.box(igniteFx.x + Math.cos(ang) * dist, sy,
           igniteFx.z + Math.sin(ang) * dist, 0.42, 0.42, 0.42,
-          C.lampCore, 2.4, ang);
+          hex(0xffc46b), 1.5, ang);
       }
     }
   }
-  // Glow sprites (particle texture) hovering over lit lamps and the player.
-  LAMPS.forEach((lamp, i) => {
-    if (!state.lamps[i]) return;
-    const gy = terrainHeight(lamp.x, lamp.z) + 3.2;
-    mb.quad([lamp.x - 1.5, gy - 1.5, lamp.z], [lamp.x + 1.5, gy - 1.5, lamp.z],
-      [lamp.x + 1.5, gy + 1.5, lamp.z], [lamp.x - 1.5, gy + 1.5, lamp.z],
-      hex(0xffd98a), 0.55, 1, 10);
-  });
+  // Lamp glow sprites live in additiveMesh().
   // Fireflies drifting along the lit route (deterministic paths).
   const ff = mulberry32(WORLD_SEED + 31);
   for (let i = 0; i < 90; i++) {
@@ -423,7 +428,7 @@ function dynamicMesh() {
     const fy = terrainHeight(fx, fz) + 1.6 + ff() * 3.4
       + Math.sin(state.time * 1.7 + i * 1.31) * 0.5;
     mb.box(fx + Math.sin(state.time * 0.6 + i) * 1.4, fy, fz, 0.22, 0.22, 0.22,
-      hex(0xffe9a8), 2.2, i);
+      hex(0xffcf7a), 1.35, i);
   }
   // Stars and a low moon.
   const rand = mulberry32(WORLD_SEED + 7);
@@ -438,6 +443,64 @@ function dynamicMesh() {
   }
   mb.box(-190, 148, -250, 17, 17, 2, hex(0xf5ecd2), 1.25);
   mb.box(-183, 152, -249, 14, 14, 2, hex(0x4a5375), 0.12);
+  return mb;
+}
+
+// Additive pass: soft fading light columns, ancient-mirror mist wall,
+// gold/cyan wind-channel ribbons and lamp glow sprites. Alpha 0.55 -> 0
+// is baked as a colour gradient (additive blending fades to nothing).
+function additiveMesh() {
+  const mb = new MeshBuilder();
+  const amber = hex(0xffb338), deep = hex(0xd47324), black = [0, 0, 0];
+  TOWERS.forEach((tower, i) => {
+    if (!state.towers[i]) return;
+    const baseY = tower.baseY + tower.height + 3;
+    const sides = 14, height = 32;
+    for (let j = 0; j < sides; j++) {
+      const a0 = (j / sides) * Math.PI * 2, a1 = ((j + 1) / sides) * Math.PI * 2;
+      const b0 = [tower.x + Math.cos(a0) * 1.55, baseY, tower.z + Math.sin(a0) * 1.55];
+      const b1 = [tower.x + Math.cos(a1) * 1.55, baseY, tower.z + Math.sin(a1) * 1.55];
+      const t1 = [tower.x + Math.cos(a1) * 0.65, baseY + height, tower.z + Math.sin(a1) * 0.65];
+      const t0 = [tower.x + Math.cos(a0) * 0.65, baseY + height, tower.z + Math.sin(a0) * 0.65];
+      const dim = amber.map((v) => v * 0.42);
+      mb.quadVC(b0, b1, t1, t0, dim, dim, black, black, 0.10, 0);
+    }
+  });
+  // Ancient-mirror mist: indigo curtain guarding the unlit east until T3 burns.
+  if (!state.towers[2]) {
+    const mist = [0.055, 0.10, 0.24], mistTop = [0.01, 0.02, 0.06];
+    for (let z = -86; z < 44; z += 6.5) {
+      const x = 72 + Math.sin(z * 0.05) * 7;
+      const x2 = 72 + Math.sin((z + 6.5) * 0.05) * 7;
+      const y0 = terrainHeight(x, z) - 1, y1 = terrainHeight(x2, z + 6.5) - 1;
+      mb.quadVC([x, y0, z], [x2, y1, z + 6.5],
+        [x2, y1 + 27, z + 6.5], [x, y0 + 27, z],
+        mist, mist, mistTop, mistTop, 0.30, 0);
+    }
+  }
+  // Wind-channel ribbons arcing over the golden route (gold/cyan streams).
+  for (let i = 0; i < 56; i += 2) {
+    const [ax, az] = routePoint(i / 56);
+    const [bx, bz] = routePoint((i + 1) / 56);
+    const dx = bz - az, dz = -(bx - ax);
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len, nz = dz / len;
+    const lift = 4.6 + Math.sin(i * 0.55) * 1.2;
+    const col = i % 4 ? [0.015, 0.07, 0.09] : [0.14, 0.075, 0.015];
+    const ay = terrainHeight(ax, az) + lift, by = terrainHeight(bx, bz) + lift;
+    mb.quadVC(
+      [ax - nx * 0.55, ay, az - nz * 0.55], [ax + nx * 0.55, ay, az + nz * 0.55],
+      [bx + nx * 0.55, by, bz + nz * 0.55], [bx - nx * 0.55, by, bz - nz * 0.55],
+      col, col, col, col, 0.35, 0);
+  }
+  // Lamp glow sprites.
+  LAMPS.forEach((lamp, i) => {
+    if (!state.lamps[i]) return;
+    const gy = terrainHeight(lamp.x, lamp.z) + 3.2;
+    mb.quad([lamp.x - 1.6, gy - 1.6, lamp.z], [lamp.x + 1.6, gy - 1.6, lamp.z],
+      [lamp.x + 1.6, gy + 1.6, lamp.z], [lamp.x - 1.6, gy + 1.6, lamp.z],
+      hex(0xffc46b), 0.5, 1, 10);
+  });
   return mb;
 }
 
@@ -484,8 +547,11 @@ function cameraFor() {
 }
 
 let lastT = performance.now();
+let fpsEma = 0;
 function frame(now) {
-  const dt = shot ? 1 / 60 : Math.min(0.1, (now - lastT) / 1000);
+  const rawDt = (now - lastT) / 1000;
+  if (rawDt > 0) fpsEma = fpsEma ? fpsEma * 0.92 + (1 / rawDt) * 0.08 : 1 / rawDt;
+  const dt = shot ? 1 / 60 : Math.min(0.1, rawDt);
   lastT = now;
   if (!shot) {
     state.time += dt;
@@ -538,7 +604,7 @@ function frame(now) {
   gl.drawArrays(gl.TRIANGLES, 0, dynamicMesh.cache.mesh.count);
   // The traveller is drawn 1.4x so the silhouette reads at thumbnail size.
   const py = terrainHeight(player.x, player.z);
-  const S = 1.4;
+  const S = (shot && shot.playerScale) || 1.4;
   const model = [S, 0, 0, 0, 0, S, 0, 0, 0, 0, S, 0,
     player.x * (1 - S), py * (1 - S), player.z * (1 - S), 1];
   gl.uniformMatrix4fv(u.uMVP, false, multiply(mvp, model));
@@ -546,6 +612,20 @@ function frame(now) {
   gl.bindVertexArray(pm.vao);
   gl.drawArrays(gl.TRIANGLES, 0, pm.count);
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
+  // Additive soft-fx pass (light columns / mist / wind ribbons / glows).
+  const addKey = `${state.towers.join('')}|${state.lamps.join('')}`;
+  if (!additiveMesh.cache || additiveMesh.cache.key !== addKey) {
+    additiveMesh.cache = { key: addKey, mesh: additiveMesh().build(gl) };
+  }
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.depthMask(false);
+  gl.uniform1f(u.uAlpha, 0.5);
+  gl.bindVertexArray(additiveMesh.cache.mesh.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, additiveMesh.cache.mesh.count);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.uniform1f(u.uAlpha, 1);
   // HUD pass.
   const counts = litCount();
   const task = shot ? shot.task : taskText();
@@ -565,4 +645,9 @@ function frame(now) {
   if (!shot) requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__lanternward = { state, player, litCount, questState, questDoneCount };
+window.__lanternward = {
+  state, player, litCount, questState, questDoneCount, resetGame,
+  teleport(x, z) { player.x = x; player.z = z; igniteCheck(); questCheck(); },
+  get fps() { return Math.round(fpsEma * 10) / 10; },
+  get texturesReady() { return texturesReady; },
+};

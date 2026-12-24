@@ -73,14 +73,21 @@ void main() {
   vec3 base = vColor;
   int mat = int(vMat + 0.5);
   if (mat > 0) {
-    float scale = mat == 1 ? 0.045 : mat == 2 ? 0.06 : mat == 8 ? 0.55 : 0.16;
+    float scale = mat == 1 ? 0.30 : mat == 2 ? 0.30 : mat == 8 ? 0.55 : mat == 9 ? 0.38 : 0.34;
     vec2 uv = vec2(vWorld.x + vWorld.z * 0.63, vWorld.y + vWorld.z * 0.41) * scale;
     if (mat == 1 || mat == 2) uv = vWorld.xz * scale;
     vec3 tex = sampleMat(mat, uv);
     vec3 nrm = sampleNrm(mat, uv);
-    float bump = 0.78 + nrm.g * 0.44;
+    float bump = 0.60 + nrm.g * 0.80 + (nrm.r - 0.5) * 0.22;
     // Texture carries the surface; vertex colour keeps the dusk palette.
-    base = mix(base, tex * (0.42 + base * 0.72), mat == 1 ? 0.48 : 0.66) * bump;
+    base = mix(base, tex * (0.34 + base * 0.82), mat == 1 ? 0.60 : 0.72) * bump;
+    if (mat == 1) { // grass-colour speckle so near slopes never read as plastic
+      float sp = fract(sin(dot(floor(vWorld.xz * 2.7), vec2(12.9898, 78.233))) * 43758.5453);
+      float sp2 = fract(sin(dot(floor(vWorld.xz * 0.55), vec2(26.651, 41.317))) * 24634.6345);
+      base *= 0.93 + sp * 0.13;
+      base = mix(base, base * vec3(0.72, 1.10, 0.86), smoothstep(0.55, 0.9, sp2) * 0.45);
+      base = mix(base, base * vec3(1.14, 1.02, 0.66), smoothstep(0.75, 0.98, sp) * 0.30);
+    }
   }
   // Baked valley light map warms ground near the beacon route.
   if (mat == 1) {
@@ -89,7 +96,7 @@ void main() {
     base += baked * vec3(0.07, 0.045, 0.012);
   }
   // Cold dusk ambient with a faint warm bounce from the ember horizon.
-  vec3 color = base * vec3(0.86, 0.92, 1.10) + vec3(0.16, 0.22, 0.36) * 0.10; // #23304f cold floor
+  vec3 color = base * vec3(0.90, 1.04, 1.34) + vec3(0.122, 0.180, 0.302) * 0.30; // #1f2e4d cold floor, R pressed down
   // Warm pools: stone lamps reach 11 m, towers 42 m (radii arrive per beacon).
   // Two-layer falloff: a broad golden wash plus a bright heart, so lit ground
   // truly turns gold against the cold half instead of merely tinting.
@@ -100,8 +107,8 @@ void main() {
     if (d < b.z) {
       float wash = smoothstep(b.z, b.z * 0.22, d) * b.w;
       float heart = smoothstep(b.z * 0.55, b.z * 0.08, d) * b.w;
-      vec3 warm = mix(vec3(0.784, 0.478, 0.220), vec3(1.0, 0.812, 0.420), heart); // #c87a38 -> #ffcf6b
-      color += warm * (wash * 0.16 + heart * 0.38) * 1.35 * (0.36 + 0.34 * base);
+      vec3 warm = mix(vec3(0.831, 0.451, 0.141), vec3(1.0, 0.702, 0.220), heart); // #d47324 -> #ffb338 amber, no neon
+      color += warm * (wash * 0.15 + heart * 0.34) * 1.05 * (0.36 + 0.34 * base);
       // Gentle breathing of the firelight.
       color += warm * heart * 0.05 * sin(uTime * 2.3 + b.x * 0.7 + b.y * 1.3);
     }
@@ -112,10 +119,14 @@ void main() {
   float dist = distance(uCam, vWorld);
   float fog = smoothstep(110.0, 380.0, dist);
   float litFog = clamp(uBeacons[10].w + uBeacons[11].w + uBeacons[12].w, 0.0, 1.0);
-  color = mix(color, mix(vec3(0.34, 0.38, 0.54), vec3(0.42, 0.29, 0.26), litFog * 0.55), fog * 0.55); // lit fog #6b4a42
+  color = mix(color, mix(vec3(0.22, 0.30, 0.50), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.58); // cold fog #1f2e4d, lit #6b4a42
   // Brightness floor: cold ground keeps its indigo body.
-  color = max(color, base * vec3(0.34, 0.40, 0.54) + vec3(0.075, 0.085, 0.125));
-  fragColor = vec4(color * 1.10 + vec3(0.018, 0.020, 0.030), uAlpha);
+  color = max(color, base * vec3(0.42, 0.54, 0.76) + vec3(0.075, 0.095, 0.150));
+  if (uAlpha < 0.99) { // additive soft-fx: pure gradient, no floor/fog wash
+    fragColor = vec4(base * (0.55 + vGlow), uAlpha);
+    return;
+  }
+  fragColor = vec4(color * 1.16 + vec3(0.014, 0.018, 0.032), uAlpha);
 }`;
 
 export const SKY_VERT = `#version 300 es
@@ -135,7 +146,7 @@ void main() {
   float t = clamp(vXY.y * 0.5 + 0.34, 0.0, 1.0);
   vec3 top = vec3(0.106, 0.149, 0.278);    // deep indigo zenith
   vec3 mid = vec3(0.310, 0.337, 0.498);    // #4f5680
-  vec3 low = vec3(0.80, 0.50, 0.36);       // ember horizon
+  vec3 low = vec3(0.74, 0.42, 0.28);       // ember horizon, de-pinked
   vec3 sky = mix(low, mid, smoothstep(0.14, 0.52, t));
   sky = mix(sky, top, smoothstep(0.52, 1.0, t));
   // Re-lit valley warms the whole horizon band.
@@ -146,8 +157,8 @@ void main() {
   float band2 = sin(vXY.y * 17.0 - vXY.x * 3.4 + 1.7) * 0.5 + 0.5;
   float cloudMask = smoothstep(0.45, 0.95, band) * smoothstep(0.85, 0.45, t)
     * smoothstep(0.05, 0.30, t);
-  vec3 cloudCol = mix(vec3(0.55, 0.38, 0.42), vec3(0.30, 0.30, 0.46), t);
-  sky = mix(sky, cloudCol, cloudMask * 0.38);
+  vec3 cloudCol = mix(vec3(0.78, 0.46, 0.30), vec3(0.20, 0.24, 0.44), t);
+  sky = mix(sky, cloudCol, cloudMask * 0.55);
   sky = mix(sky, cloudCol * 1.12, smoothstep(0.6, 1.0, band2) * cloudMask * 0.25);
   // Early stars pricking through the upper sky.
   vec2 cell = floor(vec2(vXY.x * 190.0, vXY.y * 120.0));
