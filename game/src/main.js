@@ -167,7 +167,8 @@ const player = {
 };
 // Player's current ground layer (terrain vs bridge deck, stateful).
 function playerGroundY() {
-  return shot ? groundHeight(player.x, player.z) : player.groundY;
+  return shot ? groundHeight(player.x, player.z)
+    : (player.renderY ?? player.groundY);
 }
 let camYaw = START.heading;
 let camPitch = 0.32;
@@ -550,7 +551,7 @@ function stepPlayer(dt) {
   player.speed = Math.hypot(player.vx, player.vz);
   // Wake trail history (newest first), capped at 8 m of path.
   const head = trailHistory[0];
-  if (!head || Math.hypot(player.x - head[0], player.z - head[1]) > 0.45) {
+  if (!head || Math.hypot(player.x - head[0], player.z - head[1]) > 0.22) {
     trailHistory.unshift([player.x, player.z]);
     let acc = 0;
     for (let i = 1; i < trailHistory.length; i++) {
@@ -601,7 +602,7 @@ function drawDynMesh(slot, mb) {
 function playerMesh() {
   const mb = new MeshBuilder();
   const bobAmp = 0.05 + Math.min(0.10, player.speed * 0.003);
-  const bob = Math.sin(state.time * (2.2 + player.speed * 0.12)) * bobAmp;
+  const bob = Math.sin(state.time * (1.6 + player.speed * 0.05)) * bobAmp * 0.55;
   buildPlayer(mb, player.x, player.z, player.heading, player.sailUp, bob,
     player.lean, playerGroundY());
   return mb;
@@ -916,17 +917,13 @@ function cameraFor() {
     }
   }
   const target = [player.x, py + 2.4, player.z];
-  if (!camEyeSm) { camEyeSm = [...eye]; camTargetSm = [...target]; }
-  const eb = 1 - Math.exp(-frameDt * 7);
-  for (let i = 0; i < 3; i++) {
-    camEyeSm[i] += (eye[i] - camEyeSm[i]) * eb;
-    camTargetSm[i] += (target[i] - camTargetSm[i]) * eb;
-  }
-  camEyeSm[1] = Math.max(camEyeSm[1], terrainHeight(camEyeSm[0], camEyeSm[2]) + 1.2);
-  return { eye: camEyeSm, target: camTargetSm };
+  // Eye/target rigid to the board (yaw already smoothed above): the old
+  // second lag stage made the traveller swim/twitch against the camera.
+  return { eye, target };
 }
 
 let lastT = performance.now();
+let simAcc = 0;
 let fpsEma = 0;
 function frame(now) {
   const rawDt = (now - lastT) / 1000;
@@ -935,8 +932,16 @@ function frame(now) {
   frameDt = dt;
   lastT = now;
   if (!shot) {
+    // Fixed 120 Hz simulation substeps: integrating with raw rAF dt
+    // (75 Hz panel + jitter) made the board twitch and ghost.
     state.time += dt;
-    stepPlayer(dt);
+    simAcc = Math.min(simAcc + dt, 0.1);
+    const h = 1 / 120;
+    while (simAcc >= h) { stepPlayer(h); simAcc -= h; }
+    // Render height eases over terrain micro-bumps: no vertical twitch.
+    if (player.renderY === undefined) player.renderY = player.groundY;
+    player.renderY += (player.groundY - player.renderY)
+      * (1 - Math.exp(-dt * 10));
   }
   if (!worldMesh) worldMesh = buildStaticWorld().builder.build(gl);
   if (!waterMesh) waterMesh = buildWater().builder.build(gl);

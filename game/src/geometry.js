@@ -237,26 +237,33 @@ function buildTerrain(mb) {
 // (guarded landmark pads) fade out instead of slicing through terrain.
 export function buildWater() {
   const mb = new MeshBuilder();
-  const offs = [-8.6, -7.2, -5.8, -4.5, -3.3, -2.2, -1.1, 0,
-    1.1, 2.2, 3.3, 4.5, 5.8, 7.2, 8.6];
+  // Filled valley (Hao): one continuous water body filling the channel
+  // and low ground end to end -- no dry gaps where landmark pads lift
+  // the bed. The surface rides max(pool profile, smoothed bed + 0.75)
+  // like stepped mountain pools, widened to +-12.5 m so it laps the
+  // banks and runs unbroken under the bridge.
+  const offs = [-12.5, -10.5, -8.6, -7.2, -5.8, -4.5, -3.3, -2.2, -1.1, 0,
+    1.1, 2.2, 3.3, 4.5, 5.8, 7.2, 8.6, 10.5, 12.5];
+  const bedAt = (xx) => terrainHeight(xx, riverZ(xx));
+  const surfY = (xx) => {
+    let bed = 0;
+    for (let k = -2; k <= 2; k++) bed += bedAt(xx + k * 3.2) / 5;
+    return Math.max(waterYAt(xx), bed + 0.75);
+  };
   // Per-vertex data rides in colour: r = normalised depth (drives
   // absorption alpha + foam), g = normalised shore distance.
   const pt = (xx, off) => {
     const z = riverZ(xx) + off;
-    const y = waterYAt(xx);
+    const y = surfY(xx);
     const depth = Math.max(0, y - terrainHeight(xx, z));
     return {
       p: [xx, y, z], depth,
-      col: [Math.min(1, depth / 4.2), Math.min(1, Math.abs(off) / 8.6), 0],
-      alpha: Math.min(0.94, 0.10 + depth * 0.30),
+      col: [Math.min(1, depth / 4.2), Math.min(1, Math.abs(off) / 12.5), 0],
+      alpha: Math.min(0.94, 0.16 + depth * 0.30),
     };
   };
   for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 1.6) {
-    const depth0 = waterYAt(x) - terrainHeight(x, riverZ(x));
-    const depth1 = waterYAt(x + 1.6) - terrainHeight(x + 1.6, riverZ(x + 1.6));
-    const fade0 = Math.min(1, Math.max(0, depth0 / 1.4));
-    const fade1 = Math.min(1, Math.max(0, depth1 / 1.4));
-    if (fade0 <= 0.01 && fade1 <= 0.01) continue;
+    const fade0 = 1, fade1 = 1; // filled: never a dry break in the sheet
     for (let i = 0; i < offs.length - 1; i++) {
       const a = pt(x, offs[i]), b = pt(x + 1.6, offs[i]);
       const c = pt(x + 1.6, offs[i + 1]), d = pt(x, offs[i + 1]);
@@ -412,8 +419,10 @@ function buildLamp(mb, lamp, lit) {
   }
   mb.roof(lamp.x, y + 3.8, lamp.z, 2.1, 0.8, 2.1, C.roofBlue);
   if (lit) {
-    mb.cone(lamp.x, y + 3.5, lamp.z, 0.5, 1.5, C.towerFire, 2.0, 7);
-    mb.sphere(lamp.x, y + 3.15, lamp.z, 0.72, hex(0xffc46b), 0.85);
+    // Flame stays inside the lantern cage: the old cone poked a yellow
+    // tip through the lamp roof (Hao photo, bridge-village wall).
+    mb.cone(lamp.x, y + 2.95, lamp.z, 0.34, 0.72, C.towerFire, 2.0, 7);
+    mb.sphere(lamp.x, y + 3.15, lamp.z, 0.62, hex(0xffc46b), 0.85);
   }
 }
 
@@ -537,6 +546,10 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   }
   mb.box(doorX, wallY + 2.32 * scale, doorZ, 1.6 * scale, 0.24 * scale, 0.24,
     C.timber, 0, yaw);
+  const [thrX, thrZ] = at(0, d / 2 + 0.30);
+  const thrG = terrainHeight(thrX, thrZ);
+  mb.box(thrX, (thrG - 0.9 + wallY) / 2, thrZ, 1.7 * scale,
+    wallY - thrG + 0.9, 0.85, C.stoneDark, 0, yaw); // grounded threshold
   const [ringX, ringZ] = at(0.42 * scale, d / 2 + 0.22);
   mb.sphere(ringX, wallY + 1.15 * scale, ringZ, 0.11, hex(0x2c2c34), 0);
   for (let st = 0; st < 2; st++) {
@@ -559,7 +572,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   mb.box(chx, wallY + h + 2.5 * scale, chz, 0.82, 0.18, 0.82, C.stoneDark, 0, yaw);
   SMOKE_SPOTS.push([chx, wallY + h + 2.65 * scale, chz]);
   HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: wallY + h + 2.1 * scale });
-  colliderSink.push({ x, z, r: 3.3 * scale });
+  colliderSink.push({ x, z, r: 4.05 * scale }); // covers rect corners: no wall entry
   // Stone-and-timber front fence: sunk stone feet, posts buried 0.7 m,
   // two sloped rails following the terrain — no floating wooden stakes.
   const fencePts = [];
@@ -721,13 +734,15 @@ function buildPine(mb, x, h, z, s, dark = false) {
   mb.cone(x, h - 0.35, z, 0.62 * s, 1.1 * s, C.trunk, 0, 8); // root flare, sunk
   mb.box(x, h + 2.4 * s, z, 0.45 * s, 5.6 * s, 0.45 * s, C.trunk); // trunk through tiers
   const tiers = dark
-    ? [[2.5, 2.0, 3.8, 0x173d38], [1.9, 4.2, 3.2, 0x1c423e], [1.2, 6.0, 2.4, 0x24504a]]
-    : [[2.25, 1.6, 3.4, 0x1c423e], [1.8, 3.4, 3.0, 0x24504a],
-       [1.3, 5.0, 2.6, 0x2f6a54], [0.78, 6.4, 2.0, 0x3a7a5c]];
+    ? [[2.5, 1.7, 4.2, 0x14332c], [2.05, 3.4, 3.8, 0x183a30],
+       [1.55, 5.0, 3.2, 0x1d4436], [1.0, 6.5, 2.6, 0x24503e]]
+    : [[2.3, 1.35, 3.9, 0x183a30], [1.95, 2.9, 3.6, 0x1d4436],
+       [1.55, 4.4, 3.2, 0x24503e], [1.12, 5.8, 2.8, 0x2c5c46],
+       [0.68, 7.1, 2.2, 0x35684e]];
   for (const [r, y0, hh, col] of tiers) {
-    // Each tier starts below the previous tier's rim and overlaps the
-    // trunk, so no leaf disc floats or clips through its neighbour.
-    mb.cone(x, h + (y0 - 0.55) * s, z, r * s, (hh + 0.55) * s, hex(col), 0, 12);
+    // Deep overlap (1.25 m into the tier below): one continuous needle
+    // canopy, never stepped cone faults showing blue faces (Hao photo).
+    mb.cone(x, h + (y0 - 1.25) * s, z, r * s, (hh + 1.25) * s, hex(col), 0, 14);
   }
 }
 
@@ -744,7 +759,8 @@ function buildNature(mb) {
       + Math.abs(terrainHeight(x, z + 2) - h) > 1.3) continue;
     let nearLandmark = false;
     for (const p of [...TOWERS, ...VILLAGES, ...LAMPS]) {
-      if (Math.hypot(x - p.x, z - p.z) < 13) { nearLandmark = true; break; }
+      const keep = VILLAGES.includes(p) ? 21 : 13;
+      if (Math.hypot(x - p.x, z - p.z) < keep) { nearLandmark = true; break; }
     }
     if (nearLandmark) continue;
     let nearRoute = false;
@@ -766,7 +782,8 @@ function buildNature(mb) {
     const h = terrainHeight(x, z);
     if (h < 6) continue;
     if ([...TOWERS, ...VILLAGES, ...LAMPS].some(
-      (p) => Math.hypot(x - p.x, z - p.z) < 16)) continue; // never pierce houses
+      (p) => Math.hypot(x - p.x, z - p.z)
+        < (VILLAGES.includes(p) ? 21 : 16))) continue; // never pierce houses
     const s = 0.6 + rand() * 2.0;
     if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
     mb.sphere(x, h - s * 0.18, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
@@ -777,6 +794,11 @@ function buildNature(mb) {
     const h = terrainHeight(x, z);
     if (h < 7 || h > 40) continue;
     if (Math.abs(z - riverZ(x)) < 10) continue;
+    // No bush/grass cone may pierce a tower base, house foundation or
+    // village wall (Hao photo: yellow cone through bridge-village wall).
+    if ([...TOWERS, ...VILLAGES, ...LAMPS].some(
+      (p) => Math.hypot(x - p.x, z - p.z)
+        < (VILLAGES.includes(p) ? 20 : 11))) continue;
     const bslope = Math.abs(terrainHeight(x + 1.5, z) - h)
       + Math.abs(terrainHeight(x, z + 1.5) - h);
     if (bslope > 0.65) continue; // no foliage cones on gorge walls
