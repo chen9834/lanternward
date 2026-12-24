@@ -3,7 +3,7 @@
 // tower fire, windows) are tagged so the renderer can light them per state.
 import { mulberry32, seededRange, WORLD_SEED } from './seed.js';
 import {
-  VALLEY, TOWERS, LAMPS, VILLAGES, ROUTE, riverZ, terrainHeight,
+  VALLEY, TOWERS, LAMPS, VILLAGES, ROUTE, riverZ, terrainHeight, waterYAt,
   BRIDGE, groundHeight,
 } from './layout.js';
 
@@ -47,15 +47,36 @@ function matForColor(color) {
 
 export class MeshBuilder {
   constructor() { this.data = []; this.count = 0; }
-  vert(x, y, z, color, glow = 0, shade = 1, mat = -1) {
+  vert(x, y, z, color, glow = 0, shade = 1, mat = -1, normal = [0, 1, 0]) {
     this.data.push(x, y, z, color[0] * shade, color[1] * shade, color[2] * shade,
-      glow, mat < 0 ? matForColor(color) : mat);
+      glow, mat < 0 ? matForColor(color) : mat,
+      normal[0], normal[1], normal[2]);
     this.count++;
   }
   tri(a, b, c, color, glow = 0, shade = 1, mat = -1) {
-    this.vert(...a, color, glow, shade, mat);
-    this.vert(...b, color, glow, shade, mat);
-    this.vert(...c, color, glow, shade, mat);
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    this.vert(...a, color, glow, shade, mat, [nx, ny, nz]);
+    this.vert(...b, color, glow, shade, mat, [nx, ny, nz]);
+    this.vert(...c, color, glow, shade, mat, [nx, ny, nz]);
+  }
+  // Sloped beam between two points (bridge rails, fence rails): a real
+  // prism following the slope, never floating horizontal planks.
+  beam(a, b, w, h, color, glow = 0, mat = -1) {
+    const dx = b[0] - a[0], dz = b[2] - a[2];
+    const len = Math.hypot(dx, dz) || 1;
+    const px = -dz / len * w / 2, pz = dx / len * w / 2;
+    const aL = [a[0] - px, a[1], a[2] - pz], aR = [a[0] + px, a[1], a[2] + pz];
+    const bL = [b[0] - px, b[1], b[2] - pz], bR = [b[0] + px, b[1], b[2] + pz];
+    const up = (p) => [p[0], p[1] + h, p[2]];
+    this.quad(aL, bL, up(bL), up(aL), color, glow, 0.82, mat);
+    this.quad(bR, aR, up(aR), up(bR), color, glow, 0.95, mat);
+    this.quad(up(aL), up(bL), up(bR), up(aR), color, glow, 1.1, mat);
+    this.quad(aR, aL, up(aL), up(aR), color, glow, 0.7, mat);
+    this.quad(bL, bR, up(bR), up(bL), color, glow, 0.7, mat);
   }
   quad(a, b, c, d, color, glow = 0, shade = 1, mat = -1) {
     this.tri(a, b, c, color, glow, shade, mat);
@@ -63,10 +84,24 @@ export class MeshBuilder {
   }
   // Quad with a colour per corner, for smooth terrain blending.
   quadVC(a, b, c, d, ca, cb, cc, cd, glow = 0, mat = -1) {
-    this.vert(...a, ca, glow, 1, mat); this.vert(...b, cb, glow, 1, mat);
-    this.vert(...c, cc, glow, 1, mat);
-    this.vert(...a, ca, glow, 1, mat); this.vert(...c, cc, glow, 1, mat);
-    this.vert(...d, cd, glow, 1, mat);
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    const n = [nx / nl, ny / nl, nz / nl];
+    this.vert(...a, ca, glow, 1, mat, n); this.vert(...b, cb, glow, 1, mat, n);
+    this.vert(...c, cc, glow, 1, mat, n);
+    this.vert(...a, ca, glow, 1, mat, n); this.vert(...c, cc, glow, 1, mat, n);
+    this.vert(...d, cd, glow, 1, mat, n);
+  }
+  // Quad with per-corner alpha in the glow channel (water surface).
+  quadAlpha(a, b, c, d, color, alphas, mat) {
+    const cols = [color, color, color, color];
+    const pts = [a, b, c, d];
+    const idx = [0, 1, 2, 0, 2, 3];
+    for (const i of idx) {
+      this.vert(...pts[i], cols[i], alphas[i], 1, mat, [0, 1, 0]);
+    }
   }
   // Axis-aligned or yaw-rotated box centred at (x,y,z).
   box(x, y, z, w, h, d, color, glow = 0, yaw = 0, mat = -1) {
@@ -128,13 +163,15 @@ export class MeshBuilder {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.data), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 44, 12);
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 24);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 44, 24);
     gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 32, 28);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 44, 28);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 44, 32);
     return { vao, buf, count: this.count };
   }
 }
@@ -149,7 +186,12 @@ function terrainColor(x, z, h) {
   color = mixc(color, hex(0x5d6a86), (slope - 1.1) / 2.4);       // exposed rock
   color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
-  if (h < 15) color = mixc(color, hex(0x7a6f58), (13 - riverDist) / 13 * 0.5); // sand bank
+  if (riverDist < 13) { // wet pebble riverbed under the transparent water
+    const wet = Math.min(1, Math.max(0, (waterYAt(x) + 0.9 - h) / 2.4));
+    color = mixc(color, hex(0x4c463c), wet * 0.75);
+    color = mixc(color, hex(0x8a7a5c),
+      Math.min(1, Math.max(0, (11 - riverDist) / 11)) * (1 - wet) * 0.55);
+  }
   const fleck = 0.97 + 0.05 * Math.abs(Math.sin(x * 12.9898 + z * 78.233));
   return color.map((v) => v * fleck);
 }
@@ -167,17 +209,43 @@ function buildTerrain(mb) {
         cols[0], cols[1], cols[2], cols[3], 0, MAT.terrain);
     }
   }
-  // River ribbon: segmented sheen so the water catches the dusk in bands.
-  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 4) {
-    const z0 = riverZ(x), z1 = riverZ(x + 4);
-    const sheen = 0.5 + 0.5 * Math.sin(x * 0.35);
-    const col = [0.05 + sheen * 0.05, 0.11 + sheen * 0.07, 0.22 + sheen * 0.09]; // deep indigo
-    mb.quad(
-      [x, VALLEY.waterY + 2.4, z0 - 6.4], [x + 4, VALLEY.waterY + 2.4, z1 - 6.4],
-      [x + 4, VALLEY.waterY + 2.4, z1 + 6.4], [x, VALLEY.waterY + 2.4, z0 + 6.4],
-      col, 0.04 + sheen * 0.05, 1.0, MAT.water,
-    );
+  // Wet riverbed ribbon under the transparent surface: dark pebbles the
+  // player can see through the shallows, feathering into the banks.
+  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 2) {
+    const z0 = riverZ(x), z1 = riverZ(x + 2);
+    const y0 = waterYAt(x) - 0.55, y1 = waterYAt(x + 2) - 0.55;
+    if (terrainHeight(x, z0) > y0 + 0.4) continue; // buried reach, no bed
+    mb.quad([x, y0, z0 - 7.6], [x + 2, y1, z1 - 7.6],
+      [x + 2, y1, z1 + 7.6], [x, y0, z0 + 7.6],
+      hex(0x3e3a34), 0, 1.0, MAT.rock);
   }
+}
+
+// Transparent river surface, drawn in its own alpha pass: cross-section
+// strips fade alpha 0 at the banks to 0.88 mid-channel, surface rides the
+// stepped-pool profile, and reaches where the bed rises above the water
+// (guarded landmark pads) fade out instead of slicing through terrain.
+export function buildWater() {
+  const mb = new MeshBuilder();
+  const offs = [-8.2, -6.4, -4.6, -3.0, -1.5, 0, 1.5, 3.0, 4.6, 6.4, 8.2];
+  const alpha = [0, 0.24, 0.52, 0.74, 0.86, 0.92, 0.86, 0.74, 0.52, 0.24, 0];
+  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 2) {
+    const depth0 = waterYAt(x) - terrainHeight(x, riverZ(x));
+    const depth1 = waterYAt(x + 2) - terrainHeight(x + 2, riverZ(x + 2));
+    const fade0 = Math.min(1, Math.max(0, depth0 / 1.6));
+    const fade1 = Math.min(1, Math.max(0, depth1 / 1.6));
+    if (fade0 <= 0.01 && fade1 <= 0.01) continue;
+    for (let i = 0; i < offs.length - 1; i++) {
+      const pt = (xx, off) => [xx, waterYAt(xx), riverZ(xx) + off];
+      mb.quadAlpha(pt(x, offs[i]), pt(x + 2, offs[i]),
+        pt(x + 2, offs[i + 1]), pt(x, offs[i + 1]),
+        hex(0x1d4468),
+        [alpha[i] * fade0, alpha[i] * fade1,
+         alpha[i + 1] * fade1, alpha[i + 1] * fade0],
+        MAT.water);
+    }
+  }
+  return { builder: mb };
 }
 
 function buildRoute(mb, litLamps) {
@@ -220,6 +288,16 @@ function buildRoute(mb, litLamps) {
 
 function buildTower(mb, tower, lit) {
   const { x, z, baseY, height } = tower;
+  // Segmented stone foundation from below terrain to the first tier, so
+  // the tower never floats where pads overlap (T2 sits over V2's pad).
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const px = x + Math.cos(a) * 4.1, pz = z + Math.sin(a) * 4.1;
+    const bottom = Math.min(terrainHeight(px, pz), baseY) - 1.8;
+    mb.box(px, (bottom + baseY + 0.5) / 2, pz, 1.9,
+      baseY + 0.5 - bottom, 1.9, i % 3 ? C.stoneDark : C.rock, 0, a);
+  }
+  mb.box(x, baseY + 0.25, z, 8.6, 0.7, 8.6, C.rock, 0, 0.2);
   const tiers = 3;
   let y = baseY;
   for (let i = 0; i < tiers; i++) {
@@ -302,66 +380,159 @@ let colliderSink = COLLIDERS;
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
   const w = 6 * scale, d = 5 * scale, h = 3.4 * scale;
-  // Stone foundation plinth sunk well below the slope so the house sits
-  // on the terrain on every side — never floating over the downhill edge.
-  mb.box(x, y - 1.1, z, w + 1.0, 3.4, d + 1.0, C.stoneDark, 0, yaw);
-  mb.box(x, y + 0.28, z, w + 1.35, 0.55, d + 1.35, C.rock, 0, yaw);
-  mb.box(x, y + h / 2, z, w, h, d, rand() > 0.5 ? C.wall : hex(0xcbb894), 0, yaw);
-  mb.roof(x, y + h, z, w + 1.6, 2.0 * scale, d + 1.6,
-    rand() > 0.45 ? C.roof : C.roofBlue, yaw);
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  // Solid timber framing: corner posts + top/bottom rails on both long
-  // walls, so plaster reads as a real opaque wall, never a pale membrane.
+  const at = (lx, lz) => [x + lx * cos + lz * sin, z - lx * sin + lz * cos];
+  // --- Segmented stone foundation skirt: every ~0.85 m of perimeter is a
+  // stone block running from 1.5 m BELOW local terrain up to the floor
+  // slab, so no side can float over a slope (Hao: 木桩悬空/底下空). Two
+  // protruding stone courses + corner piers read as built masonry.
+  const fw = w / 2 + 0.42, fd = d / 2 + 0.42;
+  const floorY = y + 0.42;
+  const per = [];
+  const seg = (x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.max(1, Math.round(len / 0.85));
+    for (let i = 0; i < n; i++) per.push([x0 + (x1 - x0) * (i + 0.5) / n,
+      z0 + (z1 - z0) * (i + 0.5) / n, len / n]);
+  };
+  seg(-fw, -fd, fw, -fd); seg(fw, -fd, fw, fd);
+  seg(fw, fd, -fw, fd); seg(-fw, fd, -fw, -fd);
+  per.forEach(([lx, lz], i) => {
+    const [px, pz] = at(lx, lz);
+    const ground = terrainHeight(px, pz);
+    const bottom = Math.min(ground, y) - 1.6;
+    const top = floorY + 0.10;
+    const alongX = Math.abs(lz) > Math.abs(lx) * (fd / fw);
+    mb.box(px, (bottom + top) / 2, pz,
+      alongX ? 0.92 : 0.62, top - bottom, alongX ? 0.62 : 0.92,
+      i % 3 ? C.stoneDark : C.rock, 0, yaw);
+  });
+  for (const [lx, lz] of [[-fw, -fd], [fw, -fd], [fw, fd], [-fw, fd]]) {
+    const [px, pz] = at(lx, lz);
+    const bottom = Math.min(terrainHeight(px, pz), y) - 1.7;
+    mb.box(px, (bottom + floorY + 0.22) / 2, pz, 0.95,
+      floorY + 0.22 - bottom, 0.95, C.rock, 0, yaw); // corner pier
+  }
+  // Protruding cap course + floor slab the walls stand on.
+  mb.box(x, floorY + 0.02, z, w + 1.15, 0.30, d + 1.15, C.rock, 0, yaw);
+  mb.box(x, floorY + 0.24, z, w + 0.55, 0.22, d + 0.55, C.stoneDark, 0, yaw);
+  // Stone apron paving around the house, segmented to hug the slope:
+  // grounds the building with a contact shadow line on every side.
+  for (let i = -3; i <= 3; i++) for (const sz of [-1, 1]) {
+    const [px, pz] = at(i * (w / 6.2), sz * (fd + 0.85));
+    mb.box(px, terrainHeight(px, pz) + 0.02, pz, w / 6.0, 0.34, 1.25,
+      (i + (sz > 0 ? 1 : 0)) % 2 ? C.rock : C.stoneDark, 0, yaw);
+  }
+  const wallY = floorY + 0.35;
+  const wallCol = rand() > 0.5 ? C.wall : hex(0xcbb894);
+  mb.box(x, wallY + h / 2, z, w, h, d, wallCol, 0, yaw);
+  // Stone wainscot band around the wall foot (mossy masonry, opaque body).
+  for (const sz of [-1, 1]) {
+    const [px, pz] = at(0, sz * (d / 2 + 0.06));
+    mb.box(px, wallY + 0.42, pz, w + 0.1, 0.85, 0.16, C.stoneDark, 0, yaw);
+  }
+  for (const sx of [-1, 1]) {
+    const [px, pz] = at(sx * (w / 2 + 0.06), 0);
+    mb.box(px, wallY + 0.42, pz, 0.16, 0.85, d + 0.1, C.stoneDark, 0, yaw);
+  }
+  // Eaves: fascia boards + soffit shadow line under the roof overhang.
+  mb.roof(x, wallY + h, z, w + 1.7, 2.05 * scale, d + 1.7,
+    rand() > 0.45 ? C.roof : C.roofBlue, yaw);
+  for (const sz of [-1, 1]) {
+    const [px, pz] = at(0, sz * (d / 2 + 0.82));
+    mb.box(px, wallY + h + 0.10, pz, w + 1.75, 0.30, 0.14, C.timber, 0, yaw);
+  }
+  // Solid timber framing: corner posts + rails on both long walls.
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const px = x + sx * (w / 2) * cos + sz * (d / 2) * sin;
-    const pz = z - sx * (w / 2) * sin + sz * (d / 2) * cos;
-    mb.box(px, y + h / 2, pz, 0.34 * scale, h, 0.34 * scale, C.timber, 0, yaw);
+    const [px, pz] = at(sx * (w / 2), sz * (d / 2));
+    mb.box(px, wallY + h / 2, pz, 0.36 * scale, h, 0.36 * scale, C.timber, 0, yaw);
   }
   for (const sz of [-1, 1]) {
-    for (const ry of [0.45, h - 0.35]) {
-      const px = x + sz * (d / 2 + 0.05) * sin;
-      const pz = z + sz * (d / 2 + 0.05) * cos;
-      mb.box(px, y + ry * scale, pz, w, 0.3 * scale, 0.18, C.timber, 0, yaw);
+    for (const ry of [0.95, h - 0.35]) {
+      const [px, pz] = at(0, sz * (d / 2 + 0.06));
+      mb.box(px, wallY + ry * scale, pz, w, 0.30 * scale, 0.18, C.timber, 0, yaw);
     }
+    // Diagonal brace between rails, alternating per house.
+    const [ax, az] = at(-w * 0.42, sz * (d / 2 + 0.09));
+    const [bx, bz] = at(w * 0.42, sz * (d / 2 + 0.09));
+    mb.beam([ax, wallY + 1.05 * scale, az], [bx, wallY + (h - 0.55) * scale, bz],
+      0.16, 0.20, C.timber);
   }
+  // Windows: recessed dark frame, lattice bars, sill, side shutters.
   for (const sideSign of [1, -1]) {
-    for (const off of [-w * 0.26, w * 0.26]) {
-      const wx = x + off * cos + sideSign * (d / 2 + 0.07) * sin;
-      const wz = z - off * sin + sideSign * (d / 2 + 0.07) * cos;
-      mb.box(wx, y + h * 0.55, wz, 0.95, 1.15, 0.12,
-        windowsLit ? C.window : hex(0x39435c), windowsLit ? 1.05 : 0, yaw);
-      mb.box(wx, y + h * 0.55, wz, 0.1, 1.15, 0.16, C.timber, 0, yaw);
-      mb.box(wx, y + h * 0.55, wz, 0.95, 0.1, 0.16, C.timber, 0, yaw);
+    for (const off of [-w * 0.27, w * 0.27]) {
+      const [wx, wz] = at(off, sideSign * (d / 2 + 0.05));
+      mb.box(wx, wallY + h * 0.58, wz, 1.18, 1.38, 0.14, C.timber, 0, yaw);
+      mb.box(wx, wallY + h * 0.58, wz, 0.98, 1.18, 0.18,
+        windowsLit ? C.window : hex(0x2e3a52), windowsLit ? 1.05 : 0, yaw);
+      mb.box(wx, wallY + h * 0.58, wz, 0.09, 1.18, 0.22, C.timber, 0, yaw);
+      mb.box(wx, wallY + h * 0.58, wz, 0.98, 0.09, 0.22, C.timber, 0, yaw);
+      const [sx3, sz3] = at(off, sideSign * (d / 2 + 0.16));
+      mb.box(sx3, wallY + h * 0.58 - 0.72, sz3, 1.34, 0.16, 0.30, C.rock, 0, yaw);
+      for (const sh of [-0.82, 0.82]) {
+        const [hx2, hz2] = at(off + sh, sideSign * (d / 2 + 0.10));
+        mb.box(hx2, wallY + h * 0.58, hz2, 0.42, 1.24, 0.09,
+          hex(0x6a4a30), 0, yaw);
+      }
     }
   }
-  // Door with timber frame + stone step on the front wall.
-  const doorX = x + (d / 2 + 0.08) * sin, doorZ = z + (d / 2 + 0.08) * cos;
-  mb.box(doorX, y + 1.05 * scale, doorZ, 1.15 * scale, 2.1 * scale, 0.14,
-    hex(0x6a4630), 0, yaw);
-  mb.box(doorX, y + 2.2 * scale, doorZ, 1.45 * scale, 0.22 * scale, 0.2,
+  // Plank door with frame, lintel, iron handle ring and sunk stone steps.
+  const [doorX, doorZ] = at(0, d / 2 + 0.07);
+  mb.box(doorX, wallY + 1.08 * scale, doorZ, 1.34 * scale, 2.24 * scale, 0.16,
     C.timber, 0, yaw);
-  const stepX = x + (d / 2 + 0.85) * sin, stepZ = z + (d / 2 + 0.85) * cos;
-  mb.box(stepX, terrainHeight(stepX, stepZ) + 0.18, stepZ,
-    1.7 * scale, 0.36, 1.1 * scale, C.rock, 0, yaw);
-  // Roof ridge beam so the roof sits as a built structure, not a shell.
-  mb.box(x, y + h + 2.0 * scale, z, w + 1.7, 0.26 * scale, 0.34 * scale,
-    C.timber, 0, yaw);
-  const [chx, chz] = [x + w * 0.3 * cos, z - w * 0.3 * sin];
-  mb.box(chx, y + h + 1.5 * scale, chz, 0.55, 1.7, 0.55, C.rock, 0, yaw);
-  // Smoke is a soft point sprite in the renderer (v5), never floating cubes.
-  SMOKE_SPOTS.push([chx, y + h + 2.45 * scale, chz]);
-  HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: y + h + 2.0 * scale });
-  colliderSink.push({ x, z, r: 3.3 * scale });
-  for (let fp = -2; fp <= 2; fp++) {  // front fence
-    const fx = x + fp * 1.5 * cos + (d / 2 + 2.2) * sin;
-    const fz = z - fp * 1.5 * sin + (d / 2 + 2.2) * cos;
-    mb.box(fx, terrainHeight(fx, fz) + 0.55, fz, 0.16, 1.1, 0.16, C.timber, 0, yaw);
+  for (const pl of [-0.38, 0, 0.38]) {
+    const [px, pz] = at(pl * scale, d / 2 + 0.13);
+    mb.box(px, wallY + 1.08 * scale, pz, 0.36 * scale, 2.1 * scale, 0.10,
+      hex(0x7a5232), 0, yaw);
   }
-  // Door lantern post by every house.
-  const dx = x + (w / 2 + 0.8) * cos, dz = z - (w / 2 + 0.8) * sin;
-  mb.box(dx, terrainHeight(dx, dz) + 1.1, dz, 0.22, 2.2, 0.22, C.timber);
-  mb.box(dx, terrainHeight(dx, dz) + 2.35, dz, 0.55, 0.6, 0.55,
+  mb.box(doorX, wallY + 2.32 * scale, doorZ, 1.6 * scale, 0.24 * scale, 0.24,
+    C.timber, 0, yaw);
+  const [ringX, ringZ] = at(0.42 * scale, d / 2 + 0.22);
+  mb.sphere(ringX, wallY + 1.15 * scale, ringZ, 0.11, hex(0x2c2c34), 0);
+  for (let st = 0; st < 2; st++) {
+    const [stepX, stepZ] = at(0, d / 2 + 0.75 + st * 0.62);
+    const gy = terrainHeight(stepX, stepZ);
+    mb.box(stepX, (gy - 0.8 + wallY - st * 0.22) / 2, stepZ,
+      (1.9 - st * 0.3) * scale, wallY - st * 0.22 - gy + 0.8,
+      0.72 * scale, C.rock, 0, yaw);
+  }
+  // Roof ridge beam + ridge tile caps.
+  mb.box(x, wallY + h + 2.05 * scale, z, w + 1.8, 0.28 * scale, 0.38 * scale,
+    C.timber, 0, yaw);
+  for (let i = -3; i <= 3; i++) {
+    const [px, pz] = at(i * (w / 6.4), 0);
+    mb.box(px, wallY + h + 2.24 * scale, pz, w / 7.2, 0.20, 0.52,
+      C.roofBlue, 0, yaw);
+  }
+  const [chx, chz] = at(w * 0.3, 0);
+  mb.box(chx, wallY + h + 1.55 * scale, chz, 0.58, 1.8, 0.58, C.rock, 0, yaw);
+  mb.box(chx, wallY + h + 2.5 * scale, chz, 0.82, 0.18, 0.82, C.stoneDark, 0, yaw);
+  SMOKE_SPOTS.push([chx, wallY + h + 2.65 * scale, chz]);
+  HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: wallY + h + 2.1 * scale });
+  colliderSink.push({ x, z, r: 3.3 * scale });
+  // Stone-and-timber front fence: sunk stone feet, posts buried 0.7 m,
+  // two sloped rails following the terrain — no floating wooden stakes.
+  const fencePts = [];
+  for (let fp = -2; fp <= 2; fp++) {
+    const [fx, fz] = at(fp * 1.55, d / 2 + 2.6);
+    const gy = terrainHeight(fx, fz);
+    mb.box(fx, gy - 0.25, fz, 0.55, 0.9, 0.55, C.rock, 0, yaw); // stone foot
+    mb.box(fx, gy + 0.35, fz, 0.18, 1.9, 0.18, C.timber, 0, yaw); // buried post
+    fencePts.push([fx, gy, fz]);
+  }
+  for (let i = 0; i < fencePts.length - 1; i++) {
+    const [ax, ay, az] = fencePts[i], [bx, by, bz] = fencePts[i + 1];
+    mb.beam([ax, ay + 0.95, az], [bx, by + 0.95, bz], 0.13, 0.16, C.timber);
+    mb.beam([ax, ay + 0.45, az], [bx, by + 0.45, bz], 0.11, 0.13, C.timber);
+  }
+  // Door lantern on a stone-footed post.
+  const [dx, dz] = at(w / 2 + 1.0, d / 2 + 0.6);
+  const dgy = terrainHeight(dx, dz);
+  mb.box(dx, dgy - 0.2, dz, 0.6, 0.8, 0.6, C.rock, 0, yaw);
+  mb.box(dx, dgy + 0.9, dz, 0.22, 2.6, 0.22, C.timber);
+  mb.box(dx, dgy + 2.35, dz, 0.58, 0.64, 0.58,
     windowsLit ? C.lampCore : hex(0x8a93a8), windowsLit ? 2.0 : 0);
+  mb.roof(dx, dgy + 2.72, dz, 0.95, 0.4, 0.95, C.roofBlue, yaw);
 }
 
 function buildVillager(mb, x, z, yaw, sway) {
@@ -404,12 +575,21 @@ function buildBridge(mb) {
     const y = 11.5 + (1 - t * t) * 4.6;
     const wx = cx + lx * cos, wz = cz - lx * sin;
     mb.box(wx, y, wz, 2.05, 0.85, 4.6, C.rock, 0, yaw);
-    for (const sgn of [1, -1]) { // rail posts + handrail (solid)
+    for (const sgn of [1, -1]) { // rail posts sunk into the deck (solid)
       colliderSink.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5 });
-      mb.box(wx + sgn * 2.1 * sin, y + 0.95, wz + sgn * 2.1 * cos,
-        0.22, 1.05, 0.22, C.stoneDark, 0, yaw);
-      mb.box(wx + sgn * 2.1 * sin, y + 1.5, wz + sgn * 2.1 * cos,
-        2.05, 0.2, 0.34, C.timber, 0, yaw);
+      mb.box(wx + sgn * 2.1 * sin, y + 0.75, wz + sgn * 2.1 * cos,
+        0.26, 1.7, 0.26, C.stoneDark, 0, yaw);
+      if (i < 8) { // sloped handrail + mid rail following the arch
+        const t2 = (i + 1) / 8, lx2 = t2 * 15;
+        const y2 = 11.5 + (1 - t2 * t2) * 4.6;
+        const wx2 = cx + lx2 * cos, wz2 = cz - lx2 * sin;
+        mb.beam([wx + sgn * 2.1 * sin, y + 1.52, wz + sgn * 2.1 * cos],
+          [wx2 + sgn * 2.1 * sin, y2 + 1.52, wz2 + sgn * 2.1 * cos],
+          0.30, 0.20, C.timber);
+        mb.beam([wx + sgn * 2.1 * sin, y + 0.95, wz + sgn * 2.1 * cos],
+          [wx2 + sgn * 2.1 * sin, y2 + 0.95, wz2 + sgn * 2.1 * cos],
+          0.16, 0.14, C.timber);
+      }
     }
     if (i % 4 === 0) { // bridge-head lanterns on the rails
       mb.sphere(wx + 2.1 * sin, y + 1.85, wz + 2.1 * cos, 0.34, C.lampCore, 1.6);
@@ -431,7 +611,10 @@ function buildBridge(mb) {
   for (const end of [-15, 15]) {
     const wx = cx + end * cos, wz = cz - end * sin;
     colliderSink.push({ x: wx, z: wz, r: 2.3 });
-    mb.box(wx, 7.5, wz, 3.4, 9, 5.0, C.stoneDark, 0, yaw);
+    const pierBottom = Math.min(terrainHeight(wx, wz), 4.4) - 1.6;
+    mb.box(wx, (pierBottom + 12) / 2, wz, 3.4, 12 - pierBottom, 5.0,
+      C.stoneDark, 0, yaw);
+    mb.box(wx, pierBottom + 0.8, wz, 4.4, 1.6, 6.0, C.rock, 0, yaw);
   }
 }
 

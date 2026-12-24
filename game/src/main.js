@@ -4,7 +4,7 @@ import {
   START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight,
 } from './layout.js';
 import {
-  MeshBuilder, buildStaticWorld, buildLitWorld, buildPlayer, C, hex,
+  MeshBuilder, buildStaticWorld, buildLitWorld, buildWater, buildPlayer, C, hex,
   SMOKE_SPOTS, HOUSE_SPOTS, COLLIDERS, LIT_COLLIDERS,
 } from './geometry.js';
 import {
@@ -59,13 +59,13 @@ const TEXTURES = [
   ['uTexWood', 'assets/textures/wood_albedo.jpg'],
   ['uTexSail', 'assets/textures/sail_albedo.jpg'],
   ['uTexRock', 'assets/textures/rock_albedo.jpg'],
-  ['uNrmTerrain', 'assets/textures/terrain_normal.png'],
-  ['uNrmRoof', 'assets/textures/roof_normal.png'],
-  ['uNrmStone', 'assets/textures/stone_normal.png'],
-  ['uNrmFoliage', 'assets/textures/foliage_normal.png'],
-  ['uNrmWater', 'assets/textures/water_normal.png'],
+  ['uNrmTerrain', 'assets/textures/terrain_normal.jpg'],
+  ['uNrmRoof', 'assets/textures/roof_normal.jpg'],
+  ['uNrmStone', 'assets/textures/stone_normal.jpg'],
+  ['uNrmFoliage', 'assets/textures/foliage_normal.jpg'],
+  ['uNrmWater', 'assets/textures/water_normal.jpg'],
   ['uBaked', 'assets/textures/baked_valley_light.jpg'],
-  ['uParticle', 'assets/textures/particle_glow.png'],
+  ['uNrmPlaster', 'assets/textures/plaster_normal.jpg'],
 ];
 let texturesReady = 0;
 const bakedMapImage = new Image();
@@ -90,7 +90,7 @@ function loadTextures() {
       const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
       if (aniso) {
         gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT,
-          Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+          Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       }
       texturesReady++;
       if (shot && texturesReady === TEXTURES.length) requestAnimationFrame(frame);
@@ -175,6 +175,7 @@ let bannerUntil = 0;
 let igniteFx = null; // {x,z,y,t0,big}
 const trailHistory = []; // wake path, newest first, <= 8 m
 let worldMesh = null;
+let waterMesh = null;
 let litMesh = null;
 let worldDirty = true;
 let startedAt = performance.now();
@@ -329,8 +330,8 @@ const SHOTS = {
     towers: [true, false, false],
     lamps: [true, true, true, true, true, true, false, false, false, false],
     villages: [true, true, false],
-    player: { x: -13, z: 15, heading: 1.08, sailUp: true },
-    cam: { back: 8, side: 5, up: 5.2, ahead: 30, lookUp: 3 }, // ~16 m from bridge head
+    player: { x: -6, z: 21, heading: 0.34, sailUp: true }, // on the bridge deck
+    cam: { back: 12, side: 7, up: 4.5, ahead: 34, lookUp: 4 },
     task: { title: '支线 · 桥头修灯', sub: '石拱桥旁 · 24m · 石灯 6/10' },
     title: false, tutorial: true, banner: '',
   },
@@ -338,8 +339,8 @@ const SHOTS = {
     towers: [true, true, false],
     lamps: [true, true, true, true, true, true, true, false, false, false],
     villages: [true, true, false],
-    player: { x: -4, z: 10, heading: 0.78, sailUp: true },
-    cam: { back: 17, side: 7.5, up: 3.6, ahead: 30, lookUp: 8 },
+    player: { x: -20, z: 18, heading: 0.78, sailUp: true },
+    cam: { back: 13, side: 6, up: 6.5, ahead: 34, lookUp: 7 },
     task: { title: '烽火已燃 · 2/3', sub: '新航道开启 · 青崖主塔 133m' },
     title: false, tutorial: false, banner: '',
     fx: { tower: 1, age: 0.55 },
@@ -568,10 +569,10 @@ function drawDynMesh(slot, mb) {
     gl.bindVertexArray(vao);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, [3, 3, 1, 1][i], gl.FLOAT, false, 32,
-        [0, 12, 24, 28][i]);
+      gl.vertexAttribPointer(i, [3, 3, 1, 1, 3][i], gl.FLOAT, false, 44,
+        [0, 12, 24, 28, 32][i]);
     }
     s = dynSlots[slot] = { vao, buf };
   }
@@ -912,6 +913,7 @@ function frame(now) {
     stepPlayer(dt);
   }
   if (!worldMesh) worldMesh = buildStaticWorld().builder.build(gl);
+  if (!waterMesh) waterMesh = buildWater().builder.build(gl);
   if (worldDirty) { // only the small lit layer rebuilds on ignition
     const built = buildLitWorld(state);
     if (litMesh) { gl.deleteBuffer(litMesh.buf); gl.deleteVertexArray(litMesh.vao); }
@@ -990,6 +992,14 @@ function frame(now) {
   gl.uniformMatrix4fv(u.uMVP, false, multiply(mvp, model));
   drawDynMesh('player', playerMesh());
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
+  // Transparent river surface over the wet bed (per-vertex shore alpha).
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.bindVertexArray(waterMesh.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, waterMesh.count);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
   // Alpha ribbons: wake trail + shockwave ring (normal blending).
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);

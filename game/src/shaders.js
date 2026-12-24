@@ -6,18 +6,21 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aColor;
 layout(location=2) in float aGlow;
 layout(location=3) in float aMat;
+layout(location=4) in vec3 aNormal;
 uniform mat4 uMVP;
 uniform mat4 uModel;
 out vec3 vWorld;
 out vec3 vColor;
 out float vGlow;
 out float vMat;
+out vec3 vNormal;
 void main() {
   vec4 world = uModel * vec4(aPos, 1.0);
   vWorld = world.xyz;
   vColor = aColor;
   vGlow = aGlow;
   vMat = aMat;
+  vNormal = normalize(mat3(uModel) * aNormal);
   gl_Position = uMVP * vec4(aPos, 1.0);
 }`;
 
@@ -27,6 +30,7 @@ in vec3 vWorld;
 in vec3 vColor;
 in float vGlow;
 in float vMat;
+in vec3 vNormal;
 uniform vec3 uCam;
 uniform sampler2D uTexTerrain;
 uniform sampler2D uTexWater;
@@ -43,7 +47,7 @@ uniform sampler2D uNrmStone;
 uniform sampler2D uNrmFoliage;
 uniform sampler2D uNrmWater;
 uniform sampler2D uBaked;
-uniform sampler2D uParticle;
+uniform sampler2D uNrmPlaster;
 uniform vec4 uBeacons[14]; // xz = position, z = pool radius, w = strength
 uniform float uTime;
 uniform float uAlpha;
@@ -59,7 +63,6 @@ vec3 sampleMat(int m, vec2 uv) {
   if (m == 7) return texture(uTexWood, uv).rgb;
   if (m == 8) return texture(uTexSail, uv).rgb;
   if (m == 9) return texture(uTexRock, uv).rgb;
-  if (m == 10) return texture(uParticle, uv).rgb;
   return vec3(1.0);
 }
 vec3 sampleNrm(int m, vec2 uv) {
@@ -68,6 +71,9 @@ vec3 sampleNrm(int m, vec2 uv) {
   if (m == 4) return texture(uNrmRoof, uv).rgb;
   if (m == 5) return texture(uNrmStone, uv).rgb;
   if (m == 6) return texture(uNrmFoliage, uv).rgb;
+  if (m == 3) return texture(uNrmPlaster, uv).rgb;
+  if (m == 7) return texture(uNrmStone, uv).rgb;
+  if (m == 9) return texture(uNrmTerrain, uv).rgb;
   return vec3(0.5, 0.5, 1.0);
 }
 float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -80,22 +86,45 @@ float vnoise(vec2 p) {
 void main() {
   vec3 base = vColor;
   int mat = int(vMat + 0.5);
+  vec3 N = normalize(vNormal);
   if (mat > 0) {
-    float scale = mat == 1 ? 0.30 : mat == 2 ? 0.30 : mat == 8 ? 0.55 : mat == 9 ? 0.38 : mat == 6 ? 0.85 : mat == 7 ? 0.65 : 0.34;
-    vec2 uv = vec2(vWorld.x + vWorld.z * 0.63, vWorld.y + vWorld.z * 0.41) * scale;
-    if (mat == 1 || mat == 2) uv = vWorld.xz * scale;
-    vec3 tex = sampleMat(mat, uv);
-    vec3 nrm = sampleNrm(mat, uv);
+    float scale = mat == 1 ? 0.22 : mat == 2 ? 0.16 : mat == 8 ? 0.55
+      : mat == 9 ? 0.50 : mat == 6 ? 1.05 : mat == 7 ? 0.85
+      : mat == 3 ? 0.42 : mat == 4 ? 0.50 : mat == 5 ? 0.45 : 0.34;
+    vec2 uv = vWorld.xz * scale;
+    vec3 tex; vec3 nrm;
+    if (mat == 3 || mat == 4 || mat == 5 || mat == 7 || mat == 9) {
+      // Triplanar: walls/roof/stone/wood/rock keep true-scale detail on
+      // every face instead of one stretched projection (透膜感来源).
+      vec3 bw = pow(abs(N), vec3(4.0));
+      bw /= (bw.x + bw.y + bw.z);
+      tex = sampleMat(mat, vWorld.zy * scale) * bw.x
+          + sampleMat(mat, vWorld.xz * scale) * bw.y
+          + sampleMat(mat, vWorld.xy * scale) * bw.z;
+      nrm = sampleNrm(mat, vWorld.zy * scale) * bw.x
+          + sampleNrm(mat, vWorld.xz * scale) * bw.y
+          + sampleNrm(mat, vWorld.xy * scale) * bw.z;
+      uv = abs(N.y) > 0.6 ? vWorld.xz * scale
+        : abs(N.x) > abs(N.z) ? vWorld.zy * scale : vWorld.xy * scale;
+    } else {
+      if (mat != 1 && mat != 2) {
+        uv = vec2(vWorld.x + vWorld.z * 0.63, vWorld.y + vWorld.z * 0.41) * scale;
+      }
+      tex = sampleMat(mat, uv);
+      nrm = sampleNrm(mat, uv);
+    }
     // Near-field detail: a second finer octave + stronger contrast and
     // bump within ~28 m, fading out so distant frames keep the v5 look.
     float nearF = smoothstep(30.0, 9.0, distance(uCam, vWorld));
     vec3 texFine = sampleMat(mat, uv * 3.7 + 0.37);
     tex = mix(tex, tex * (0.62 + texFine * 0.85), nearF * 0.65);
     tex = mix(tex, (tex - 0.5) * 1.28 + 0.5, nearF * 0.55);
-    float bump = 0.60 + nrm.g * (0.80 + nearF * 0.55)
-      + (nrm.r - 0.5) * (0.22 + nearF * 0.30);
+    float bump = 0.52 + nrm.g * (0.92 + nearF * 0.70)
+      + (nrm.r - 0.5) * (0.34 + nearF * 0.42)
+      + (nrm.b - 0.5) * (0.18 + nearF * 0.22);
     // Texture carries the surface; vertex colour keeps the dusk palette.
-    float texMix = (mat == 1 ? 0.60 : 0.72) + nearF * 0.20;
+    if (mat == 5 || mat == 9) tex = mix(vec3(0.42), tex, 0.66);
+    float texMix = (mat == 1 ? 0.52 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
     if (mat == 2) { // river: deep indigo, flowing normals, shore foam
       vec2 flowUv = vWorld.xz * 0.16 + vec2(uTime * 0.045, uTime * 0.018);
@@ -103,19 +132,44 @@ void main() {
       float wn = texture(uNrmWater, flowUv).g * 0.6
         + texture(uNrmWater, flowUv2).g * 0.4;
       float sparkle = pow(clamp(wn, 0.0, 1.0), 3.0);
-      vec3 deep = vec3(0.035, 0.09, 0.19);
-      vec3 skyRef = vec3(0.16, 0.24, 0.42);
+      vec3 deep = vec3(0.045, 0.13, 0.26);
+      vec3 skyRef = vec3(0.24, 0.36, 0.58);
       base = mix(deep, skyRef, 0.35 + sparkle * 0.55);
-      base += vec3(0.55, 0.62, 0.78) * sparkle * 0.35;
+      base += vec3(0.55, 0.62, 0.78) * sparkle * 0.50;
       float riverC = 34.0 * sin(vWorld.x * 0.011 + 0.6)
         + 12.0 * sin(vWorld.x * 0.027);
       float shore = smoothstep(4.6, 6.3, abs(vWorld.z - riverC));
       float foamN = vnoise(vWorld.xz * 2.6 + vec2(uTime * 0.7, 0.0));
       base = mix(base, vec3(0.62, 0.70, 0.82),
-        shore * smoothstep(0.45, 0.85, foamN) * 0.55);
+        shore * smoothstep(0.38, 0.80, foamN) * 0.75);
     }
-    if (mat == 3) { // plaster walls: warm, grounded, fully opaque body
-      base *= vec3(0.94, 0.88, 0.80);
+    if (mat == 3) { // plaster: grain, hairline cracks, rain stains, moss foot
+      float grain = vnoise(uv * 46.0);
+      float crack = smoothstep(0.018, 0.0, abs(vnoise(uv * 6.5 + 9.0) - 0.5));
+      float stain = vnoise(vec2(uv.x * 7.0, uv.y * 0.8));
+      base *= 0.90 + grain * 0.20;
+      base *= 1.0 - crack * 0.20 * nearF;
+      base = mix(base, base * vec3(0.82, 0.78, 0.70),
+        smoothstep(0.55, 0.9, stain) * 0.35);
+      base = mix(base, base * vec3(0.55, 0.85, 0.55),
+        smoothstep(0.62, 0.92, vnoise(uv * 5.0 + 3.0)) * 0.30);
+      base *= vec3(0.96, 0.90, 0.82);
+    }
+    if (mat == 5 || mat == 9) { // stone/rock: moss in crevices, lichen flecks
+      float moss = smoothstep(0.52, 0.88, vnoise(uv * 4.2 + 17.0));
+      float lich = smoothstep(0.78, 0.96, vnoise(uv * 23.0 + 5.0));
+      base = mix(base, base * vec3(0.45, 0.85, 0.45), moss * 0.42);
+      base = mix(base, vec3(0.55, 0.62, 0.48), lich * 0.30 * nearF);
+    }
+    if (mat == 7) { // wood: growth-ring contrast near camera
+      float rings = 0.5 + 0.5 * sin(uv.x * 90.0 + vnoise(uv * 6.0) * 14.0);
+      base *= 0.88 + rings * 0.24 * (0.4 + nearF * 0.6);
+    }
+    if (mat == 4) { // roof tiles: per-tile value variation + moss rows
+      float tileVar = vhash(floor(vec2(uv.x * 7.0, uv.y * 5.0)));
+      base *= 0.88 + tileVar * 0.24;
+      base = mix(base, base * vec3(0.55, 0.85, 0.55),
+        smoothstep(0.6, 0.92, vnoise(uv * 3.4 + 21.0)) * 0.28);
     }
     if (mat == 6) { // pine needles: fine two-octave speckle near camera
       float nd = vnoise(vWorld.xz * 6.0 + vWorld.y * 3.0);
@@ -140,6 +194,16 @@ void main() {
   }
   // Cold dusk ambient with a faint warm bounce from the ember horizon.
   vec3 color = base * vec3(0.90, 1.04, 1.34) + vec3(0.122, 0.180, 0.302) * 0.30; // #1f2e4d cold floor, R pressed down
+  // Dusk key light from the ember horizon + sky hemisphere by face normal:
+  // solid modelled shading (shader-pack feel) instead of flat colour.
+  vec3 L = normalize(vec3(-0.45, 0.62, 0.64));
+  float diff = clamp(dot(N, L), 0.0, 1.0);
+  color *= 0.88 + diff * 0.28 + max(N.y, 0.0) * 0.08;
+  if (mat == 2) { // fresnel sky mirror at grazing angles
+    vec3 V = normalize(uCam - vWorld);
+    float fres = pow(1.0 - max(dot(V, vec3(0.0, 1.0, 0.0)), 0.0), 2.4);
+    color = mix(color, vec3(0.30, 0.38, 0.58), fres * 0.55);
+  }
   // Warm pools: stone lamps reach 11 m, towers 42 m (radii arrive per beacon).
   // Two-layer falloff: a broad golden wash plus a bright heart, so lit ground
   // truly turns gold against the cold half instead of merely tinting.
@@ -151,7 +215,7 @@ void main() {
       float wash = smoothstep(b.z, b.z * 0.22, d) * b.w;
       float heart = smoothstep(b.z * 0.55, b.z * 0.08, d) * b.w;
       vec3 warm = mix(vec3(0.831, 0.451, 0.141), vec3(1.0, 0.702, 0.220), heart); // #d47324 -> #ffb338 amber, no neon
-      color += warm * (wash * 0.15 + heart * 0.34) * 1.05 * (0.36 + 0.34 * base);
+      color += warm * (wash * 0.13 + heart * 0.27) * 1.05 * (0.36 + 0.34 * base);
       // Gentle breathing of the firelight.
       color += warm * heart * 0.05 * sin(uTime * 2.3 + b.x * 0.7 + b.y * 1.3);
     }
@@ -164,11 +228,11 @@ void main() {
       float streak = smoothstep(b.z * 1.4, 0.0, d) * b.w;
       float shimmer = 0.6 + 0.4 * sin(vWorld.x * 7.0 + vWorld.z * 11.0
         + uTime * 3.2 + b.x);
-      color += vec3(1.0, 0.66, 0.28) * streak * shimmer * 0.20;
+      color += vec3(1.0, 0.66, 0.28) * streak * shimmer * 0.32;
     }
   }
   // Emissive parts: lamp cores, tower fire, lit windows, the golden route.
-  color += base * vGlow * 1.05;
+  if (mat != 2) color += base * vGlow * 1.05;
   // Dusk fog toward a mauve-ember horizon, never to black.
   float dist = distance(uCam, vWorld);
   float fog = smoothstep(110.0, 380.0, dist);
@@ -186,12 +250,12 @@ void main() {
   }
   // Colour grade: gentle saturation + split-tone (cool shadows, warm
   // highlights) for a polished dusk look, then the brightness lift.
-  vec3 graded = color * 1.16 + vec3(0.014, 0.018, 0.032);
+  vec3 graded = color * 1.24 + vec3(0.014, 0.018, 0.032);
   float lum = dot(graded, vec3(0.299, 0.587, 0.114));
   graded = mix(vec3(lum), graded, 1.14);
   graded += mix(vec3(-0.012, 0.004, 0.030), vec3(0.030, 0.012, -0.018),
     smoothstep(0.12, 0.75, lum));
-  fragColor = vec4(graded, uAlpha);
+  fragColor = vec4(graded, mat == 2 ? vGlow : uAlpha);
 }`;
 
 export const SKY_VERT = `#version 300 es

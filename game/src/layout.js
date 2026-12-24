@@ -46,6 +46,42 @@ const PADS = [
   { x: START.x, z: START.z, y: 12, r: 22 },
 ];
 
+// Natural (pre-pad) river bed profile along the centre line. The pads used
+// to fill the channel flat (bridge over dry ground, water buried); the bed
+// is carved back through them below so the river actually flows.
+function naturalHeight(x, z) {
+  const edge = Math.pow(Math.abs(z) / 130, 2.2) * 52
+    + Math.pow(Math.max(0, Math.abs(x) - 150) / 50, 2) * 30;
+  const hills = 5.5 * Math.sin(x * 0.021 + 1.7) * Math.cos(z * 0.017)
+    + 3.2 * Math.sin(x * 0.047 - z * 0.031)
+    + 1.6 * Math.sin(x * 0.11 + z * 0.09)
+    + 0.55 * Math.sin(x * 0.23 - z * 0.19 + 2.1)
+    + 0.28 * Math.sin(x * 0.51 + z * 0.43)
+    + 0.13 * Math.sin(x * 1.07 - z * 0.89 + 0.7);
+  return 7 + edge + hills;
+}
+export function riverBedY(x) {
+  return naturalHeight(x, riverZ(x)) - 6.5;
+}
+// Smoothed stepped-pool surface: never below the old 4.4 m datum, riding
+// ~0.55 m over the bed where the channel climbs (mountain-stream terraces).
+const WATER_PROFILE = [];
+for (let x = -204; x <= 204; x += 4) {
+  WATER_PROFILE.push(Math.max(VALLEY.waterY + 2.4, riverBedY(x) + 0.55));
+}
+for (let pass = 0; pass < 3; pass++) {
+  for (let i = 1; i < WATER_PROFILE.length - 1; i++) {
+    WATER_PROFILE[i] = (WATER_PROFILE[i - 1] + WATER_PROFILE[i] * 2
+      + WATER_PROFILE[i + 1]) / 4;
+  }
+}
+export function waterYAt(x) {
+  const f = Math.min(WATER_PROFILE.length - 1.001,
+    Math.max(0, (x + 204) / 4));
+  const i = Math.floor(f);
+  return WATER_PROFILE[i] * (1 - (f - i)) + WATER_PROFILE[i + 1] * (f - i);
+}
+
 // Deterministic height field: a cold valley bowl with a river cut through it,
 // flattened pads under every landmark so towers sit level.
 export function terrainHeight(x, z) {
@@ -64,6 +100,20 @@ export function terrainHeight(x, z) {
     const d = Math.hypot(x - pad.x, z - pad.z);
     const w = 1 - smoothstep(pad.r * 0.35, pad.r, d);
     h = h * (1 - w) + pad.y * w;
+  }
+  // Re-carve the river channel through the pads: bed at the natural
+  // profile, banks rising ~5.8 m at 11 m out. Protected near towers and
+  // village centres so landmarks keep their footing; the bridge gorge
+  // (between V2 and T2) is carved in full so water flows under the arch.
+  if (riverDist < 11) {
+    const channel = riverBedY(x) + Math.pow(riverDist, 1.65) * 0.11;
+    let guard = 1;
+    for (const p of [...TOWERS, ...VILLAGES]) {
+      const d = Math.hypot(x - p.x, z - p.z);
+      guard = Math.min(guard, 0.04 + 0.96 * smoothstep(10, 24, d));
+    }
+    const w = (1 - smoothstep(6.5, 11, riverDist)) * guard;
+    if (channel < h) h = h * (1 - w) + channel * w;
   }
   return h;
 }

@@ -84,7 +84,7 @@ def normal_from_height(height, strength, name, out=None):
     rgb = np.stack([(-gx / length * 0.5 + 0.5) * 255,
                     (gy / length * 0.5 + 0.5) * 255,
                     (nz / length * 0.5 + 0.5) * 255], axis=-1)
-    return save_rgb(rgb, name)
+    return save_rgb(rgb, name, quality=92)
 
 
 def roughness_map(size, seed, base, spread, name):
@@ -100,7 +100,7 @@ def blend(c1, c2, t):
 
 # --- terrain: dusk meadow with rock patches and dry grass flecks -------------
 def terrain():
-    s = 1024  # v3: dense UV tiling beats raw pixels (Gemini review)
+    s = 2048  # v6.2: 20MB budget spent on near-field detail
     n = fbm(s, 20261224, 7, 4)
     detail = fbm(s, 777, 6, 32)
     rock_mask = np.clip((fbm(s, 4242, 5, 3) - 0.52) * 3.2, 0, 1)
@@ -111,13 +111,18 @@ def terrain():
     img *= (0.82 + detail[..., None] * 0.36)
     grain = fbm(s, 60606, 4, 256)
     img *= (0.88 + grain[..., None] * 0.24)
-    save_rgb(img, 'terrain_albedo.jpg', 95)
-    normal_from_height(n * 0.7 + detail * 0.5, 2.6, 'terrain_normal.png', out=1024)
+    blade = fbm(s, 71717, 5, 512)  # fine grass-blade speckle
+    img *= (0.84 + blade[..., None] * 0.34)
+    pebble = (fbm(s, 81818, 5, 192) > 0.80).astype(np.float32)
+    img = blend(img, (128, 130, 138), pebble * 0.55)
+    save_rgb(img, 'terrain_albedo.jpg', 93)
+    normal_from_height(n * 0.7 + detail * 0.5 + blade * 0.35, 3.2,
+                       'terrain_normal.jpg', out=2048)
 
 
 # --- rock cliff ---------------------------------------------------------------
 def rock():
-    s = 1024
+    s = 2048
     n = fbm(s, 909, 7, 5)
     strata = 0.5 + 0.5 * np.sin(np.linspace(0, 46, s)[:, None] + n * 9)
     img = blend((88, 94, 112), (140, 146, 162), n)
@@ -125,7 +130,12 @@ def rock():
     cracks = (fbm(s, 31337, 6, 16) > 0.80).astype(np.float32)
     img = blend(img, (52, 56, 70), cracks * 0.7)
     img *= (0.88 + fbm(s, 70707, 4, 256)[..., None] * 0.24)
-    save_rgb(img, 'rock_albedo.jpg', 95)
+    moss = np.clip((fbm(s, 91919, 5, 12) - 0.55) * 2.6, 0, 1)
+    img = blend(img, (62, 96, 62), moss * 0.5)          # moss in crevices
+    vein = (np.abs(fbm(s, 12121, 6, 24) - 0.5) < 0.012).astype(np.float32)
+    img = blend(img, (44, 48, 60), vein * 0.8)          # hairline cracks
+    img *= (0.86 + fbm(s, 23232, 4, 512)[..., None] * 0.28)
+    save_rgb(img, 'rock_albedo.jpg', 93)
 
 
 # --- roof tiles ---------------------------------------------------------------
@@ -134,7 +144,7 @@ def roof():
     img = Image.new('RGB', (s, s), (96, 62, 58))
     d = ImageDraw.Draw(img)
     r = rng(1234)
-    rows, cols = 8, 10
+    rows, cols = 12, 14
     th, tw = s // rows, s // cols
     for row in range(rows + 1):
         for col in range(-1, cols + 1):
@@ -150,9 +160,12 @@ def roof():
                   fill=tuple(int(c * 1.25) for c in base), width=5)
     arr = np.asarray(img).astype(np.float32)
     arr *= (0.9 + fbm(s, 222, 5, 24)[..., None] * 0.2)
-    save_rgb(arr, 'roof_albedo.jpg', 95)
+    moss = np.clip((fbm(s, 34343, 5, 10) - 0.58) * 2.8, 0, 1)
+    arr = blend(arr, (70, 102, 66), moss * 0.45)
+    arr *= (0.88 + fbm(s, 45454, 4, 384)[..., None] * 0.24)
+    save_rgb(arr, 'roof_albedo.jpg', 93)
     height = np.asarray(img.convert('L')).astype(np.float32) / 255
-    normal_from_height(height, 2.6, 'roof_normal.png')
+    normal_from_height(height, 3.0, 'roof_normal.jpg', out=1024)
 
 
 # --- cut stone blocks ---------------------------------------------------------
@@ -161,7 +174,7 @@ def stone():
     img = Image.new('RGB', (s, s), (74, 78, 95))
     d = ImageDraw.Draw(img)
     r = rng(5678)
-    rows = 6
+    rows = 8
     bh = s // rows
     for row in range(rows):
         x = -(row % 2) * 90
@@ -174,9 +187,13 @@ def stone():
             x += bw
     arr = np.asarray(img).astype(np.float32)
     arr *= (0.86 + fbm(s, 333, 6, 20)[..., None] * 0.28)
-    save_rgb(arr, 'stone_albedo.jpg', 95)
+    moss = np.clip((fbm(s, 56565, 5, 14) - 0.54) * 2.6, 0, 1)
+    arr = blend(arr, (64, 98, 64), moss * 0.5)
+    chip = (fbm(s, 67676, 5, 256) > 0.82).astype(np.float32)
+    arr = blend(arr, (150, 152, 160), chip * 0.5)
+    save_rgb(arr, 'stone_albedo.jpg', 93)
     height = np.asarray(img.convert('L')).astype(np.float32) / 255
-    normal_from_height(height, 2.4, 'stone_normal.png')
+    normal_from_height(height, 3.0, 'stone_normal.jpg', out=1024)
 
 
 # --- wood grain ---------------------------------------------------------------
@@ -188,7 +205,10 @@ def wood():
     planks = ((np.linspace(0, 1, s)[:, None] * 6) % 1 < 0.03).astype(np.float32)
     img = blend((92, 62, 40), (146, 104, 62), grain * 0.75 + n * 0.25)
     img = blend(img, (56, 38, 26), planks.repeat(s, axis=1) * 0.8)
-    save_rgb(img, 'wood_albedo.jpg', 95)
+    knots = np.clip((fbm(s, 78787, 5, 18) - 0.72) * 4.0, 0, 1)
+    img = blend(img, (62, 40, 24), knots * 0.75)        # knots
+    img *= (0.88 + fbm(s, 89898, 4, 512)[..., None] * 0.24)
+    save_rgb(img, 'wood_albedo.jpg', 93)
 
 
 # --- sail cloth with a painted lantern emblem ---------------------------------
@@ -291,17 +311,24 @@ def foliage():
     needles = fbm(s, 3434, 5, 128)
     img = blend((24, 58, 48), (58, 116, 84), n)
     img *= (0.72 + needles[..., None] * 0.55)
-    save_rgb(img, 'foliage_albedo.jpg', 95)
-    normal_from_height(needles, 2.0, 'foliage_normal.png', out=512)
+    strokes = fbm(s, 13579, 5, 384)  # needle-stroke speckle
+    img *= (0.80 + strokes[..., None] * 0.42)
+    tips = (fbm(s, 24680, 5, 256) > 0.80).astype(np.float32)
+    img = blend(img, (96, 150, 104), tips * 0.5)
+    save_rgb(img, 'foliage_albedo.jpg', 93)
+    normal_from_height(needles * 0.7 + strokes * 0.5, 2.6,
+                       'foliage_normal.jpg', out=1024)
 
 
 def water():
     s = 2048
     n = fbm(s, 4545, 6, 8)
     waves = 0.5 + 0.5 * np.sin(np.linspace(0, 90, s)[None, :] + n * 14)
-    img = blend((30, 62, 96), (92, 138, 168), waves * 0.6 + n * 0.4)
-    save_rgb(img, 'water_albedo.jpg', 95)
-    normal_from_height(waves * 0.7 + n * 0.5, 1.8, 'water_normal.png', out=512)
+    img = blend((18, 42, 74), (64, 104, 142), waves * 0.6 + n * 0.4)
+    img *= (0.88 + fbm(s, 11223, 4, 384)[..., None] * 0.24)
+    save_rgb(img, 'water_albedo.jpg', 93)
+    normal_from_height(waves * 0.7 + n * 0.5, 2.2,
+                       'water_normal.jpg', out=1024)
 
 
 def plaster():
@@ -309,7 +336,15 @@ def plaster():
     n = fbm(s, 6767, 6, 7)
     img = blend((196, 182, 152), (226, 212, 182), n)
     img *= (0.9 + fbm(s, 7878, 5, 64)[..., None] * 0.18)
-    save_rgb(img, 'plaster_albedo.jpg', 95)
+    grain = fbm(s, 33445, 5, 384)  # wall grain / sand aggregate
+    img *= (0.86 + grain[..., None] * 0.28)
+    crack = (np.abs(fbm(s, 44556, 6, 14) - 0.5) < 0.010).astype(np.float32)
+    img = blend(img, (110, 98, 80), crack * 0.75)       # hairline cracks
+    stain = np.clip((fbm(s, 55667, 5, 8) - 0.58) * 2.6, 0, 1)
+    img = blend(img, (168, 152, 124), stain * 0.45)     # rain stains
+    save_rgb(img, 'plaster_albedo.jpg', 93)
+    normal_from_height(n * 0.5 + grain * 0.6 - crack * 0.4, 2.4,
+                       'plaster_normal.jpg', out=1024)
 
 # --- synthesised audio ---------------------------------------------------------
 SR = 44100
@@ -416,9 +451,11 @@ def music(seconds=70):
 
 
 if __name__ == '__main__':
+    import sys
     terrain(); rock(); roof(); stone(); wood(); sail()
-    sky(); baked_map(); particle(); foliage(); water(); plaster()
-    ambience(); music()
+    sky(); baked_map(); foliage(); water(); plaster()
+    if '--textures-only' not in sys.argv:
+        ambience(); music()
     total = 0
     for base, _dirs, files in os.walk(ROOT):
         for f in files:
