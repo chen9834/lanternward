@@ -97,6 +97,23 @@ void main() {
     // Texture carries the surface; vertex colour keeps the dusk palette.
     float texMix = (mat == 1 ? 0.60 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
+    if (mat == 2) { // river: deep indigo, flowing normals, shore foam
+      vec2 flowUv = vWorld.xz * 0.16 + vec2(uTime * 0.045, uTime * 0.018);
+      vec2 flowUv2 = vWorld.xz * 0.42 - vec2(uTime * 0.03, uTime * 0.055);
+      float wn = texture(uNrmWater, flowUv).g * 0.6
+        + texture(uNrmWater, flowUv2).g * 0.4;
+      float sparkle = pow(clamp(wn, 0.0, 1.0), 3.0);
+      vec3 deep = vec3(0.035, 0.09, 0.19);
+      vec3 skyRef = vec3(0.16, 0.24, 0.42);
+      base = mix(deep, skyRef, 0.35 + sparkle * 0.55);
+      base += vec3(0.55, 0.62, 0.78) * sparkle * 0.35;
+      float riverC = 34.0 * sin(vWorld.x * 0.011 + 0.6)
+        + 12.0 * sin(vWorld.x * 0.027);
+      float shore = smoothstep(4.6, 6.3, abs(vWorld.z - riverC));
+      float foamN = vnoise(vWorld.xz * 2.6 + vec2(uTime * 0.7, 0.0));
+      base = mix(base, vec3(0.62, 0.70, 0.82),
+        shore * smoothstep(0.45, 0.85, foamN) * 0.55);
+    }
     if (mat == 3) { // plaster walls: warm, grounded, fully opaque body
       base *= vec3(0.94, 0.88, 0.80);
     }
@@ -137,6 +154,17 @@ void main() {
       color += warm * (wash * 0.15 + heart * 0.34) * 1.05 * (0.36 + 0.34 * base);
       // Gentle breathing of the firelight.
       color += warm * heart * 0.05 * sin(uTime * 2.3 + b.x * 0.7 + b.y * 1.3);
+    }
+  }
+  if (mat == 2) { // lamp/tower reflections shimmering on the river
+    for (int i = 0; i < 14; i++) {
+      vec4 b = uBeacons[i];
+      if (b.w <= 0.001) continue;
+      float d = distance(vWorld.xz, b.xy);
+      float streak = smoothstep(b.z * 1.4, 0.0, d) * b.w;
+      float shimmer = 0.6 + 0.4 * sin(vWorld.x * 7.0 + vWorld.z * 11.0
+        + uTime * 3.2 + b.x);
+      color += vec3(1.0, 0.66, 0.28) * streak * shimmer * 0.20;
     }
   }
   // Emissive parts: lamp cores, tower fire, lit windows, the golden route.

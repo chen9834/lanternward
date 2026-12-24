@@ -171,11 +171,11 @@ function buildTerrain(mb) {
   for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 4) {
     const z0 = riverZ(x), z1 = riverZ(x + 4);
     const sheen = 0.5 + 0.5 * Math.sin(x * 0.35);
-    const col = [0.16 + sheen * 0.22, 0.30 + sheen * 0.20, 0.44 + sheen * 0.16];
+    const col = [0.05 + sheen * 0.05, 0.11 + sheen * 0.07, 0.22 + sheen * 0.09]; // deep indigo
     mb.quad(
       [x, VALLEY.waterY + 2.4, z0 - 6.4], [x + 4, VALLEY.waterY + 2.4, z1 - 6.4],
       [x + 4, VALLEY.waterY + 2.4, z1 + 6.4], [x, VALLEY.waterY + 2.4, z0 + 6.4],
-      col, 0.22 + sheen * 0.25, 1.05, MAT.water,
+      col, 0.04 + sheen * 0.05, 1.0, MAT.water,
     );
   }
 }
