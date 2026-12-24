@@ -47,6 +47,7 @@ uniform sampler2D uParticle;
 uniform vec4 uBeacons[14]; // xz = position, z = pool radius, w = strength
 uniform float uTime;
 uniform float uAlpha;
+uniform float uFxMode; // 0 opaque, 1 additive gradient, 2 per-vertex alpha (glow = alpha)
 out vec4 fragColor;
 vec3 sampleMat(int m, vec2 uv) {
   if (m == 1) return texture(uTexTerrain, uv).rgb;
@@ -130,7 +131,11 @@ void main() {
   color = mix(color, mix(vec3(0.22, 0.30, 0.50), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.58); // cold fog #1f2e4d, lit #6b4a42
   // Brightness floor: cold ground keeps its indigo body.
   color = max(color, base * vec3(0.42, 0.54, 0.76) + vec3(0.075, 0.095, 0.150));
-  if (uAlpha < 0.99) { // additive soft-fx: pure gradient, no floor/fog wash
+  if (uFxMode > 1.5) { // trail / shockwave ribbon: glow carries per-vertex alpha
+    fragColor = vec4(base, vGlow);
+    return;
+  }
+  if (uFxMode > 0.5) { // additive soft-fx: pure gradient, no floor/fog wash
     fragColor = vec4(base * (0.55 + vGlow), uAlpha);
     return;
   }
@@ -177,4 +182,32 @@ void main() {
   vec3 pano = texture(uSkyTex, vec2(vXY.x * 0.5 + 0.5, vXY.y * 0.5 + 0.5)).rgb;
   sky = mix(sky, pano * vec3(1.05, 0.98, 1.02), uSkyMix * smoothstep(-0.25, 0.35, vXY.y));
   fragColor = vec4(sky * vig, 1.0);
+}`;
+
+// Round soft point sprites for ignition sparks, chimney smoke and fireflies.
+// Gemini v5: circular discard + soft falloff, never white cubes.
+export const POINT_VERT = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aColor;
+layout(location=2) in float aSize;
+uniform mat4 uMVP;
+out vec4 vColor;
+void main() {
+  vColor = aColor;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+  gl_PointSize = aSize;
+}`;
+export const POINT_FRAG = `#version 300 es
+precision highp float;
+in vec4 vColor;
+uniform float uSmoke; // 1 = smoke smoothstep falloff, 0 = spark pow falloff
+out vec4 fragColor;
+void main() {
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float r = length(uv);
+  if (r > 0.5) discard;
+  float soft = uSmoke > 0.5
+    ? smoothstep(0.5, 0.05, r)
+    : pow(clamp(1.0 - r * 2.0, 0.0, 1.0), 2.2);
+  fragColor = vec4(vColor.rgb, vColor.a * soft);
 }`;

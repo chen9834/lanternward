@@ -1,8 +1,12 @@
 // LANTERNWARD main: WebGL2 renderer, wind-board movement, auto-ignition of
 // stone lamps and beacon towers, storyboard cameras for the four screenshots.
 import { START, TOWERS, LAMPS, terrainHeight, routePoint } from './layout.js';
-import { MeshBuilder, buildWorld, buildPlayer, C, hex } from './geometry.js';
-import { VERT_SRC, FRAG_SRC, SKY_VERT, SKY_FRAG } from './shaders.js';
+import {
+  MeshBuilder, buildWorld, buildPlayer, C, hex, SMOKE_SPOTS, HOUSE_SPOTS,
+} from './geometry.js';
+import {
+  VERT_SRC, FRAG_SRC, SKY_VERT, SKY_FRAG, POINT_VERT, POINT_FRAG,
+} from './shaders.js';
 import { drawHud } from './hud.js';
 import { startAudio, setWind, lampBell, towerGong } from './audio.js';
 import { mulberry32, WORLD_SEED } from './seed.js';
@@ -30,8 +34,11 @@ function program(vert, frag) {
 }
 const worldProg = program(VERT_SRC, FRAG_SRC);
 const skyProg = program(SKY_VERT, SKY_FRAG);
+const pointProg = program(POINT_VERT, POINT_FRAG);
+const uPointMVP = gl.getUniformLocation(pointProg, 'uMVP');
+const uPointSmoke = gl.getUniformLocation(pointProg, 'uSmoke');
 const u = {};
-for (const name of ['uMVP', 'uModel', 'uCam', 'uBeacons', 'uTime', 'uAlpha']) {
+for (const name of ['uMVP', 'uModel', 'uCam', 'uBeacons', 'uTime', 'uAlpha', 'uFxMode']) {
   u[name] = gl.getUniformLocation(worldProg, name);
 }
 const uWarmth = gl.getUniformLocation(skyProg, 'uWarmth');
@@ -156,6 +163,7 @@ let camPitch = 0.32;
 let banner = '';
 let bannerUntil = 0;
 let igniteFx = null; // {x,z,y,t0,big}
+const trailHistory = []; // wake path, newest first, <= 8 m
 let worldMesh = null;
 let worldDirty = true;
 let startedAt = performance.now();
@@ -330,6 +338,7 @@ function resetGame() {
   player.vx = 0; player.vz = 0; player.speed = 0;
   questState.bridge = 'open'; questState.bell = 'open';
   banner = ''; bannerUntil = 0; igniteFx = null;
+  trailHistory.length = 0;
   camYaw = START.heading; camPitch = 0.32;
   startedAt = performance.now();
   worldDirty = true;
@@ -374,7 +383,27 @@ function stepPlayer(dt) {
   player.vx *= drag; player.vz *= drag;
   player.x = Math.min(196, Math.max(-196, player.x + player.vx * dt));
   player.z = Math.min(126, Math.max(-126, player.z + player.vz * dt));
+  // Simple circular house collision: slide around walls, never enter a house.
+  for (const house of HOUSE_SPOTS) {
+    const dx = player.x - house.x, dz = player.z - house.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.001 && d < house.r) {
+      player.x = house.x + (dx / d) * house.r;
+      player.z = house.z + (dz / d) * house.r;
+    }
+  }
   player.speed = Math.hypot(player.vx, player.vz);
+  // Wake trail history (newest first), capped at 8 m of path.
+  const head = trailHistory[0];
+  if (!head || Math.hypot(player.x - head[0], player.z - head[1]) > 0.45) {
+    trailHistory.unshift([player.x, player.z]);
+    let acc = 0;
+    for (let i = 1; i < trailHistory.length; i++) {
+      acc += Math.hypot(trailHistory[i][0] - trailHistory[i - 1][0],
+        trailHistory[i][1] - trailHistory[i - 1][1]);
+      if (acc > 8) { trailHistory.length = i + 1; break; }
+    }
+  }
   setWind(Math.min(1, player.speed / 24));
   igniteCheck();
   questCheck();
@@ -400,45 +429,8 @@ function playerMesh() {
 }
 function dynamicMesh() {
   const mb = new MeshBuilder();
-  const black3 = [0, 0, 0];
-  // Soft additive light columns live in additiveMesh(), never solid cones.
-  // Ignition shockwave ring and sparks.
-  if (igniteFx) {
-    const age = state.time - igniteFx.t0;
-    const life = igniteFx.big ? 2.6 : 1.2;
-    if (age < life) {
-      const r = (igniteFx.big ? 18 : 9) * (age / life); // 18 m shockwave ring
-      const rand = mulberry32(WORLD_SEED + 99);
-      for (let i = 0; i < 64; i++) { // continuous shockwave ribbon, no blocks
-        const a0 = (i / 64) * Math.PI * 2, a1 = ((i + 1) / 64) * Math.PI * 2;
-        const fade = 1 - age / life;
-        const ringCol = hex(0xffb338).map((v) => v * (0.35 + fade * 0.65));
-        const pt = (a, rr) => [igniteFx.x + Math.cos(a) * rr,
-          terrainHeight(igniteFx.x + Math.cos(a) * rr, igniteFx.z + Math.sin(a) * rr) + 0.55,
-          igniteFx.z + Math.sin(a) * rr];
-        mb.quadVC(pt(a0, r - 0.9), pt(a0, r + 0.9), pt(a1, r + 0.9), pt(a1, r - 0.9),
-          black3, ringCol, ringCol, black3, 0.9, 0);
-      }
-      for (let i = 0; i < 60; i++) {
-        const ang = rand() * Math.PI * 2;
-        const dist = rand() * r * 0.8;
-        const sy = igniteFx.y + rand() * 12 * (1 - age / life);
-        mb.box(igniteFx.x + Math.cos(ang) * dist, sy,
-          igniteFx.z + Math.sin(ang) * dist, 0.42, 0.42, 0.42,
-          hex(0xffc46b), 1.5, ang);
-      }
-    }
-  }
-  // Lamp glow sprites live in additiveMesh().
-  // Fireflies drifting along the lit route (deterministic paths).
-  const ff = mulberry32(WORLD_SEED + 31);
-  for (let i = 0; i < 90; i++) {
-    const fx = -150 + ff() * 290, fz = -60 + ff() * 130;
-    const fy = terrainHeight(fx, fz) + 1.6 + ff() * 3.4
-      + Math.sin(state.time * 1.7 + i * 1.31) * 0.5;
-    mb.box(fx + Math.sin(state.time * 0.6 + i) * 1.4, fy, fz, 0.22, 0.22, 0.22,
-      hex(0xffcf7a), 1.35, i);
-  }
+  // Shockwave ring + wake live in fxRibbonMesh(); sparks, smoke and
+  // fireflies are round point sprites (pointData) — no cubes anywhere.
   // Stars and a low moon.
   const rand = mulberry32(WORLD_SEED + 7);
   for (let i = 0; i < 170; i++) {
@@ -453,6 +445,151 @@ function dynamicMesh() {
   mb.box(-190, 148, -250, 17, 17, 2, hex(0xf5ecd2), 1.25);
   mb.box(-183, 152, -249, 14, 14, 2, hex(0x4a5375), 0.12);
   return mb;
+}
+
+// Alpha ribbons: the wake trail (Gemini v5 double decay width = 0.55*t m,
+// alpha = 0.72*t*t, <= 8 m, ground + 0.18 m) and the ignition shockwave
+// ring (0.5 m thick, ground + 0.25 m). Per-vertex alpha rides in aGlow.
+function fxRibbonMesh() {
+  const mb = new MeshBuilder();
+  const amber = hex(0xffb338);
+  let pts = trailHistory;
+  if (shot || pts.length < 2) { // storyboard / standing still: straight wake
+    pts = [];
+    for (let i = 0; i <= 12; i++) {
+      const back = 1.1 + (i / 12) * 6.9;
+      pts.push([player.x - Math.sin(player.heading) * back,
+        player.z - Math.cos(player.heading) * back]);
+    }
+  }
+  // Cumulative distance from the board gives t (1 at board, 0 at tail).
+  const dists = [0];
+  for (let i = 1; i < pts.length; i++) {
+    dists.push(dists[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0],
+      pts[i][1] - pts[i - 1][1]));
+  }
+  const total = Math.max(1, Math.min(8, dists[dists.length - 1] || 8));
+  for (let i = 0; i < pts.length - 1; i++) {
+    const seg = (j) => {
+      const t = Math.max(0, 1 - dists[j] / total);
+      const [px, pz] = pts[j];
+      const [qx, qz] = pts[Math.min(j + 1, pts.length - 1)];
+      const [ox, oz] = pts[Math.max(j - 1, 0)];
+      let nx = qz - oz, nz = -(qx - ox);
+      const nl = Math.hypot(nx, nz) || 1;
+      nx /= nl; nz /= nl;
+      const half = 0.275 * t; // total width 0.55*t
+      const y = terrainHeight(px, pz) + 0.18;
+      return {
+        l: [px - nx * half, y, pz - nz * half],
+        r: [px + nx * half, y, pz + nz * half],
+        alpha: 0.72 * t * t,
+      };
+    };
+    const a = seg(i), b = seg(i + 1);
+    mb.vert(...a.l, amber, a.alpha, 1, 0); mb.vert(...a.r, amber, a.alpha, 1, 0);
+    mb.vert(...b.r, amber, b.alpha, 1, 0);
+    mb.vert(...a.l, amber, a.alpha, 1, 0); mb.vert(...b.r, amber, b.alpha, 1, 0);
+    mb.vert(...b.l, amber, b.alpha, 1, 0);
+  }
+  if (igniteFx) {
+    const age = state.time - igniteFx.t0;
+    const life = igniteFx.big ? 2.6 : 1.2;
+    if (age < life) {
+      const r = (igniteFx.big ? 18 : 9) * (age / life);
+      const alpha = 0.8 * (1 - age / life);
+      for (let i = 0; i < 64; i++) {
+        const a0 = (i / 64) * Math.PI * 2, a1 = ((i + 1) / 64) * Math.PI * 2;
+        const pt = (a, rr) => [igniteFx.x + Math.cos(a) * rr,
+          terrainHeight(igniteFx.x + Math.cos(a) * rr,
+            igniteFx.z + Math.sin(a) * rr) + 0.25,
+          igniteFx.z + Math.sin(a) * rr];
+        const p0 = pt(a0, r - 0.25), p1 = pt(a0, r + 0.25);
+        const p2 = pt(a1, r + 0.25), p3 = pt(a1, r - 0.25);
+        mb.vert(...p0, amber, alpha, 1, 0); mb.vert(...p1, amber, alpha, 1, 0);
+        mb.vert(...p2, amber, alpha, 1, 0);
+        mb.vert(...p0, amber, alpha, 1, 0); mb.vert(...p2, amber, alpha, 1, 0);
+        mb.vert(...p3, amber, alpha, 1, 0);
+      }
+    }
+  }
+  return mb;
+}
+
+// Point-sprite data: [x,y,z, r,g,b,a, sizePx] per point.
+function pointData(kind) {
+  const out = [];
+  if (kind === 'smoke') {
+    const col = hex(0xc7d2e6);
+    SMOKE_SPOTS.forEach(([sx, sy, sz], idx) => {
+      for (let k = 0; k < 3; k++) {
+        const phase = (state.time * 0.14 + idx * 0.37 + k / 3) % 1;
+        out.push(sx + phase * 1.6, sy + phase * 3.2, sz - phase * 0.9,
+          col[0], col[1], col[2], 0.28 * (1 - phase),
+          14 + phase * 14); // 14-28 px
+      }
+    });
+    return out;
+  }
+  // Fireflies drifting along the lit route (deterministic paths).
+  const ff = mulberry32(WORLD_SEED + 31);
+  const ffCol = hex(0xffcf7a);
+  for (let i = 0; i < 90; i++) {
+    const fx = -150 + ff() * 290, fz = -60 + ff() * 130;
+    const fy = terrainHeight(fx, fz) + 1.6 + ff() * 3.4
+      + Math.sin(state.time * 1.7 + i * 1.31) * 0.5;
+    out.push(fx + Math.sin(state.time * 0.6 + i) * 1.4, fy, fz,
+      ffCol[0], ffCol[1], ffCol[2], 0.75, 7);
+  }
+  // Ignition sparks: 8-20 px, #ffd066 -> #ff8c24, alpha 0.85, additive.
+  if (igniteFx) {
+    const age = state.time - igniteFx.t0;
+    const life = igniteFx.big ? 2.6 : 1.2;
+    if (age < life) {
+      const fade = 1 - age / life;
+      const r = (igniteFx.big ? 18 : 9) * (age / life);
+      const rand = mulberry32(WORLD_SEED + 99);
+      const c0 = hex(0xffd066), c1 = hex(0xff8c24);
+      for (let i = 0; i < 90; i++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = rand() * r * 0.8;
+        const sy = igniteFx.y + rand() * 12 * fade;
+        const mixT = rand();
+        out.push(igniteFx.x + Math.cos(ang) * dist, sy,
+          igniteFx.z + Math.sin(ang) * dist,
+          c0[0] + (c1[0] - c0[0]) * mixT,
+          c0[1] + (c1[1] - c0[1]) * mixT,
+          c0[2] + (c1[2] - c0[2]) * mixT,
+          0.85 * fade, 8 + rand() * 12);
+      }
+    }
+  }
+  return out;
+}
+function drawPoints(data, mvp, smoke, additive) {
+  if (!data.length) return;
+  gl.useProgram(pointProg);
+  gl.uniformMatrix4fv(uPointMVP, false, mvp);
+  gl.uniform1f(uPointSmoke, smoke ? 1 : 0);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
+  gl.drawArrays(gl.POINTS, 0, data.length / 8);
+  gl.deleteBuffer(buf);
+  gl.deleteVertexArray(vao);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
 }
 
 // Additive pass: soft fading light columns, ancient-mirror mist wall,
@@ -559,6 +696,13 @@ function cameraFor() {
     py + 2.2 + Math.sin(camPitch) * dist,
     player.z - Math.cos(camYaw) * Math.cos(camPitch) * dist,
   ];
+  // Camera never sinks into terrain or through a roof.
+  eye[1] = Math.max(eye[1], terrainHeight(eye[0], eye[2]) + 1.4);
+  for (const house of HOUSE_SPOTS) {
+    if (Math.hypot(eye[0] - house.x, eye[2] - house.z) < house.r + 1.2) {
+      eye[1] = Math.max(eye[1], house.top + 0.9);
+    }
+  }
   return { eye, target: [player.x, py + 2.4, player.z] };
 }
 
@@ -580,8 +724,18 @@ function frame(now) {
     worldDirty = false;
   }
   const w = canvas.width, h = canvas.height;
-  // Sky pass.
+  // Opaque pass reset (MUST run before gl.clear!): the additive pass leaves
+  // depthMask(false) behind, and with depthMask false even the depth clear
+  // is silently ignored — that was the v4 see-through-modeling bug.
+  gl.depthMask(true);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND);
+  gl.clearColor(0.106, 0.149, 0.278, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  // Sky pass (no depth test/write; world draws over it).
   gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
   gl.useProgram(skyProg);
   if (!frame.skyVao) { // build once; per-frame buffer churn leaked GPU memory
     frame.skyVao = gl.createVertexArray();
@@ -601,8 +755,10 @@ function frame(now) {
   gl.uniform1f(uSkyMix, window.__skyReady ? 0.62 : 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   // World pass.
+  gl.depthMask(true);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND);
   gl.useProgram(worldProg);
   const { eye, target } = cameraFor();
   const proj = perspective(1.02, w / h, 0.1, 900);
@@ -614,6 +770,7 @@ function frame(now) {
   gl.uniform4fv(u.uBeacons, beaconUniforms());
   gl.uniform1f(u.uTime, state.time);
   gl.uniform1f(u.uAlpha, 1);
+  gl.uniform1f(u.uFxMode, 0);
   gl.bindVertexArray(worldMesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, worldMesh.count);
   const dynKey = `${state.towers.join('')}|${state.lamps.join('')}|${igniteFx ? 1 : 0}`;
@@ -639,20 +796,47 @@ function frame(now) {
   gl.drawArrays(gl.TRIANGLES, 0, pm.count);
   gl.deleteBuffer(pm.buf); gl.deleteVertexArray(pm.vao);
   gl.uniformMatrix4fv(u.uMVP, false, mvp);
+  // Alpha ribbons: wake trail + shockwave ring (normal blending).
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.uniform1f(u.uFxMode, 2);
+  const fxm = fxRibbonMesh().build(gl);
+  gl.bindVertexArray(fxm.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, fxm.count);
+  gl.deleteBuffer(fxm.buf); gl.deleteVertexArray(fxm.vao);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.uniform1f(u.uFxMode, 0);
+  // Point sprites: smoke (normal) then sparks/fireflies (additive).
+  drawPoints(pointData('smoke'), mvp, true, false);
+  drawPoints(pointData('spark'), mvp, false, true);
+  gl.useProgram(worldProg);
+  gl.uniformMatrix4fv(u.uMVP, false, mvp);
+  gl.uniformMatrix4fv(u.uModel, false, IDENTITY);
+  gl.uniform3fv(u.uCam, eye);
+  gl.uniform4fv(u.uBeacons, beaconUniforms());
+  gl.uniform1f(u.uTime, state.time);
   // Additive soft-fx pass (light columns / mist / wind ribbons / glows).
   const addKey = `${state.towers.join('')}|${state.lamps.join('')}`;
   if (!additiveMesh.cache || additiveMesh.cache.key !== addKey) {
+    if (additiveMesh.cache) {
+      gl.deleteBuffer(additiveMesh.cache.mesh.buf);
+      gl.deleteVertexArray(additiveMesh.cache.mesh.vao);
+    }
     additiveMesh.cache = { key: addKey, mesh: additiveMesh().build(gl) };
   }
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // true additive: gold over indigo stays gold
   gl.depthMask(false);
   gl.uniform1f(u.uAlpha, 0.85);
+  gl.uniform1f(u.uFxMode, 1);
   gl.bindVertexArray(additiveMesh.cache.mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, additiveMesh.cache.mesh.count);
   gl.depthMask(true);
   gl.disable(gl.BLEND);
   gl.uniform1f(u.uAlpha, 1);
+  gl.uniform1f(u.uFxMode, 0);
   // HUD pass.
   const counts = litCount();
   const task = shot ? shot.task : taskText();

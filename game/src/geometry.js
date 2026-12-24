@@ -283,6 +283,11 @@ function buildLamp(mb, lamp, lit) {
   }
 }
 
+// Chimney tops (smoke point sprites) and house footprints (collision /
+// camera anti-roof), collected while the world mesh is built.
+export const SMOKE_SPOTS = [];
+export const HOUSE_SPOTS = [];
+
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
   const w = 6 * scale, d = 5 * scale, h = 3.4 * scale;
@@ -300,10 +305,9 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   }
   const [chx, chz] = [x + w * 0.3 * cos, z - w * 0.3 * sin];
   mb.box(chx, y + h + 1.5 * scale, chz, 0.55, 1.7, 0.55, C.rock, 0, yaw);
-  for (let sm = 0; sm < 3; sm++) {  // still dusk smoke puffs
-    mb.box(chx + sm * 0.45, y + h + (2.6 + sm * 0.85) * scale, chz - sm * 0.3,
-      0.7 + sm * 0.4, 0.55 + sm * 0.3, 0.7 + sm * 0.4, hex(0x9aa4bc), 0.06, yaw + sm);
-  }
+  // Smoke is a soft point sprite in the renderer (v5), never floating cubes.
+  SMOKE_SPOTS.push([chx, y + h + 2.45 * scale, chz]);
+  HOUSE_SPOTS.push({ x, z, r: 3.3 * scale, top: y + h + 2.0 * scale });
   for (let fp = -2; fp <= 2; fp++) {  // front fence
     const fx = x + fp * 1.5 * cos + (d / 2 + 2.2) * sin;
     const fz = z - fp * 1.5 * sin + (d / 2 + 2.2) * cos;
@@ -547,24 +551,15 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob) {
   const clew = [clewX, y + (sailUp ? 0.85 : 0.55), clewZ];
   mb.tri(top, foot, clew, C.sail, 0.10, 1.02);
   mb.tri(foot, top, clew, hex(0xd9c69a), 0.05, 0.88);
-  // Amber wake: one continuous fading ribbon behind the board.
-  for (let i = 0; i < 6; i++) {
-    const b0 = 1.2 + i * 0.85, b1 = b0 + 0.9;
-    const w0 = 0.34 - i * 0.04, w1 = 0.34 - (i + 1) * 0.04;
-    const fade0 = hex(0xd47324).map((v) => v * (1 - i * 0.15));
-    const fade1 = hex(0xd47324).map((v) => v * (1 - (i + 1) * 0.15));
-    const [ax, az] = at(-w0, -b0), [bx, bz] = at(w0, -b0);
-    const [cx2, cz2] = at(w1, -b1), [dx2, dz2] = at(-w1, -b1);
-    mb.quadVC(
-      [ax, terrainHeight(ax, az) + 0.32, az], [bx, terrainHeight(bx, bz) + 0.32, bz],
-      [cx2, terrainHeight(cx2, cz2) + 0.32, cz2], [dx2, terrainHeight(dx2, dz2) + 0.32, dz2],
-      fade0, fade0, fade1, fade1, 0.8 - i * 0.13, 0);
-  }
+  // The amber wake is an alpha ribbon in the renderer (v5: width/alpha
+  // double decay, ground-hugging), not opaque geometry in the player mesh.
   return y;
 }
 
 // Whole static world for one lighting state. Rebuilt when a beacon changes.
 export function buildWorld(state) {
+  SMOKE_SPOTS.length = 0;
+  HOUSE_SPOTS.length = 0;
   const mb = new MeshBuilder();
   buildTerrain(mb);
   buildRoute(mb, state.lamps.filter(Boolean).length);
