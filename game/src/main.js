@@ -1,7 +1,7 @@
 // LANTERNWARD main: WebGL2 renderer, wind-board movement, auto-ignition of
 // stone lamps and beacon towers, storyboard cameras for the four screenshots.
 import {
-  START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight,
+  START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight, bridgeGroundY,
 } from './layout.js';
 import {
   MeshBuilder, buildStaticWorld, buildLitWorld, buildWater, buildPlayer, C, hex,
@@ -83,8 +83,10 @@ function loadTextures() {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
       gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      // Mirrored repeat: procedural tiles are not seamless, plain REPEAT
+      // drew white grid lines across the ground at every tile border.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -159,9 +161,14 @@ const state = {
 };
 const player = {
   x: START.x, z: START.z, heading: START.heading,
-  vx: 0, vz: 0, speed: 0, sailUp: false,
+  vx: 0, vz: 0, speed: 0, sailUp: false, onBridge: false,
+  groundY: terrainHeight(START.x, START.z),
   sprintBlend: 0, lean: 0, turnRate: 0,
 };
+// Player's current ground layer (terrain vs bridge deck, stateful).
+function playerGroundY() {
+  return shot ? groundHeight(player.x, player.z) : player.groundY;
+}
 let camYaw = START.heading;
 let camPitch = 0.32;
 // Smoothed camera state (lagged follow; snapped on reset / first frame).
@@ -282,6 +289,8 @@ function restoreProgress() {
     state.towers = d.towers; state.lamps = d.lamps; state.villages = d.villages;
     Object.assign(questState, d.quests);
     player.x = d.x; player.z = d.z; player.heading = d.heading;
+    player.onBridge = false;
+    player.groundY = terrainHeight(player.x, player.z);
     camYaw = d.heading; camYawSm = d.heading;
     worldDirty = true;
     resetLog.push({ reason: 'restored-after-reload', at: Math.round(performance.now()) });
@@ -428,6 +437,8 @@ function resetGame(reason = 'api') {
   player.x = START.x; player.z = START.z; player.heading = START.heading;
   player.vx = 0; player.vz = 0; player.speed = 0;
   player.sprintBlend = 0; player.lean = 0; player.turnRate = 0;
+  player.onBridge = false;
+  player.groundY = terrainHeight(player.x, player.z);
   camYawSm = START.heading; camPitchSm = 0.32;
   camEyeSm = null; camTargetSm = null;
   questState.bridge = 'open'; questState.bell = 'open';
@@ -505,12 +516,19 @@ function stepPlayer(dt) {
       stepPlayer.windBannerAt = state.time + 9;
     }
   }
+  const prevGroundY = player.groundY;
   player.x = Math.min(196, Math.max(-196, player.x + player.vx * dt));
   player.z = Math.min(126, Math.max(-126, player.z + player.vz * dt));
+  // Bridge layer: deck carries only who stepped on from an end; passing
+  // under the arch stays on the riverbed (Hao bridge-snap bug).
+  const layer = bridgeGroundY(player.x, player.z, prevGroundY, player.onBridge);
+  player.groundY = layer.y; player.onBridge = layer.onBridge;
   // Solid world: houses, pines, rocks, lamps, bridge rails, towers.
   // Circular colliders push the player out and cancel the inward velocity
   // component, so contact slides along the surface instead of sticking.
   for (const c of COLLIDERS.concat(LIT_COLLIDERS)) {
+    if (c.y0 !== undefined
+      && (player.groundY < c.y0 || player.groundY > c.y1)) continue;
     const dx = player.x - c.x, dz = player.z - c.z;
     const rr = c.r + 0.45;
     const d2 = dx * dx + dz * dz;
@@ -522,6 +540,8 @@ function stepPlayer(dt) {
     const vn = player.vx * nx + player.vz * nz;
     if (vn < 0) { player.vx -= vn * nx; player.vz -= vn * nz; }
   }
+  const layer2 = bridgeGroundY(player.x, player.z, prevGroundY, player.onBridge);
+  player.groundY = layer2.y; player.onBridge = layer2.onBridge;
   if (!Number.isFinite(player.x) || !Number.isFinite(player.z)
       || !Number.isFinite(player.vx) || !Number.isFinite(player.vz)) {
     // Never flash back to spawn on a numeric glitch: hold position, stop.
@@ -586,7 +606,7 @@ function playerMesh() {
   const bobAmp = 0.05 + Math.min(0.10, player.speed * 0.003);
   const bob = Math.sin(state.time * (2.2 + player.speed * 0.12)) * bobAmp;
   buildPlayer(mb, player.x, player.z, player.heading, player.sailUp, bob,
-    player.lean);
+    player.lean, playerGroundY());
   return mb;
 }
 function dynamicMesh() {
@@ -841,8 +861,12 @@ function resize() {
   const h = shot ? 480 : Math.min(innerHeight, 800);
   canvas.width = w; canvas.height = h;
   hudCanvas.width = w; hudCanvas.height = h;
-  canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-  hudCanvas.style.width = `${w}px`; hudCanvas.style.height = `${h}px`;
+  // Storyboard: CSS size must match the 1280x480 buffer even on scaled
+  // displays, or captures clip the right side of the frame.
+  canvas.style.width = `${shot ? 1280 : w}px`;
+  canvas.style.height = `${shot ? 480 : h}px`;
+  hudCanvas.style.width = canvas.style.width;
+  hudCanvas.style.height = canvas.style.height;
   gl.viewport(0, 0, w, h);
 }
 addEventListener('resize', resize);
@@ -855,7 +879,7 @@ function cameraFor() {
   if (shot) {
     const f = [Math.sin(player.heading), Math.cos(player.heading)];
     const right = [Math.cos(player.heading), -Math.sin(player.heading)];
-    const py = groundHeight(player.x, player.z);
+    const py = playerGroundY();
     const eye = [
       player.x - f[0] * shot.cam.back + right[0] * shot.cam.side,
       py + shot.cam.up,
@@ -868,7 +892,7 @@ function cameraFor() {
     ];
     return { eye, target };
   }
-  const py = groundHeight(player.x, player.z);
+  const py = playerGroundY();
   const dist = 13.5;
   // Lagged follow: yaw/pitch and eye ease toward their targets so turns
   // and mouse-look glide instead of snapping rigidly to the board.
@@ -985,7 +1009,7 @@ function frame(now) {
   gl.bindVertexArray(dynamicMesh.cache.mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, dynamicMesh.cache.mesh.count);
   // The traveller is drawn 1.4x so the silhouette reads at thumbnail size.
-  const py = groundHeight(player.x, player.z);
+  const py = playerGroundY();
   const S = (shot && shot.playerScale) || 1.4;
   const model = [S, 0, 0, 0, 0, S, 0, 0, 0, 0, S, 0,
     player.x * (1 - S), py * (1 - S), player.z * (1 - S), 1];
@@ -1064,10 +1088,15 @@ requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
   get colliders() { return COLLIDERS.concat(LIT_COLLIDERS); },
-  resetLog, groundHeight,
+  resetLog, groundHeight, bridgeGroundY, playerGroundY,
   get camYaw() { return camYaw; },
   setCam(yaw, pitch) { camYaw = yaw; if (pitch != null) camPitch = pitch; },
-  teleport(x, z) { player.x = x; player.z = z; igniteCheck(); questCheck(); },
+  teleport(x, z, onBridge = false) {
+    player.x = x; player.z = z; player.onBridge = onBridge;
+    player.groundY = bridgeGroundY(x, z,
+      onBridge ? groundHeight(x, z) : terrainHeight(x, z), onBridge).y;
+    igniteCheck(); questCheck();
+  },
   get fps() { return Math.round(fpsEma * 10) / 10; },
   get texturesReady() { return texturesReady; },
 };

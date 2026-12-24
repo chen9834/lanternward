@@ -154,3 +154,17 @@ export function bridgeDeckY(x, z) {
 export function groundHeight(x, z) {
   return Math.max(terrainHeight(x, z), bridgeDeckY(x, z));
 }
+// Stateful bridge layer: the deck only carries the traveller who stepped
+// onto it from a bridge end (previous ground near deck height) or is
+// already on it. Passing UNDER the arch keeps terrain height — the old
+// unconditional max() snapped Hao from the riverbed onto the deck.
+export function bridgeGroundY(x, z, prevY, onBridge) {
+  const deck = bridgeDeckY(x, z);
+  const terr = terrainHeight(x, z);
+  if (!Number.isFinite(deck)) return { y: terr, onBridge: false };
+  const steppedOn = onBridge
+    || (prevY >= deck - 1.7 && prevY <= deck + 2.6);
+  return steppedOn
+    ? { y: Math.max(deck, terr), onBridge: true }
+    : { y: terr, onBridge: false };
+}

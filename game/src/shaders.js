@@ -85,6 +85,7 @@ float vnoise(vec2 p) {
 }
 void main() {
   vec3 base = vColor;
+  float waterFoam = 0.0;
   int mat = int(vMat + 0.5);
   vec3 N = normalize(vNormal);
   if (mat > 0) {
@@ -126,22 +127,53 @@ void main() {
     if (mat == 5 || mat == 9) tex = mix(vec3(0.42), tex, 0.66);
     float texMix = (mat == 1 ? 0.52 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
-    if (mat == 2) { // river: deep indigo, flowing normals, shore foam
-      vec2 flowUv = vWorld.xz * 0.16 + vec2(uTime * 0.045, uTime * 0.018);
-      vec2 flowUv2 = vWorld.xz * 0.42 - vec2(uTime * 0.03, uTime * 0.055);
-      float wn = texture(uNrmWater, flowUv).g * 0.6
-        + texture(uNrmWater, flowUv2).g * 0.4;
-      float sparkle = pow(clamp(wn, 0.0, 1.0), 3.0);
-      vec3 deep = vec3(0.045, 0.13, 0.26);
-      vec3 skyRef = vec3(0.24, 0.36, 0.58);
-      base = mix(deep, skyRef, 0.35 + sparkle * 0.55);
-      base += vec3(0.55, 0.62, 0.78) * sparkle * 0.50;
-      float riverC = 34.0 * sin(vWorld.x * 0.011 + 0.6)
-        + 12.0 * sin(vWorld.x * 0.027);
-      float shore = smoothstep(4.6, 6.3, abs(vWorld.z - riverC));
-      float foamN = vnoise(vWorld.xz * 2.6 + vec2(uTime * 0.7, 0.0));
-      base = mix(base, vec3(0.62, 0.70, 0.82),
-        shore * smoothstep(0.38, 0.80, foamN) * 0.75);
+    if (mat == 2) { // river v6.3: depth-encoded, dual flowing normals
+      // vColor.r = normalised depth, vColor.g = shore distance (geometry).
+      float depthN = vColor.r;
+      float depth = depthN * 4.2;
+      vec2 fuv1 = vWorld.xz * vec2(0.14, 0.20)
+        + vec2(uTime * 0.055, uTime * 0.021);
+      vec2 fuv2 = vWorld.xz * vec2(0.38, 0.30)
+        - vec2(uTime * 0.034, uTime * 0.072);
+      vec3 n1 = texture(uNrmWater, fuv1).rgb * 2.0 - 1.0;
+      vec3 n2 = texture(uNrmWater, fuv2).rgb * 2.0 - 1.0;
+      // Animated ripple rings from the current itself (third detail layer).
+      float rip = sin(vWorld.x * 2.4 + vnoise(vWorld.xz * 1.4) * 9.0
+        - uTime * 2.6) * 0.5 + 0.5;
+      vec3 wN = normalize(vec3(n1.x * 0.55 + n2.x * 0.38,
+        1.0, n1.y * 0.55 + n2.y * 0.38 + (rip - 0.5) * 0.10));
+      vec3 V = normalize(uCam - vWorld);
+      float fres = 0.02 + 0.98 * pow(1.0 - max(dot(V, wN), 0.0), 5.0);
+      // Sky reflection: dusk gradient by reflected ray + ember tint.
+      vec3 R = reflect(-V, wN);
+      vec3 skyRef = mix(vec3(0.16, 0.24, 0.44), vec3(0.55, 0.36, 0.30),
+        pow(clamp(1.0 - R.y, 0.0, 1.0), 2.2));
+      skyRef += vec3(0.35, 0.20, 0.08) * pow(clamp(R.x * -0.5 + 0.5, 0.0, 1.0), 3.0);
+      // Depth absorption: clear teal shallows -> deep indigo channel,
+      // with refracted caustic light dancing on the pebble bed.
+      vec3 shallow = vec3(0.055, 0.20, 0.30);
+      vec3 deep = vec3(0.020, 0.075, 0.17);
+      vec3 body = mix(shallow, deep, smoothstep(0.15, 2.6, depth));
+      float ca = vnoise(vWorld.xz * 2.2 + vec2(uTime * 0.55, uTime * 0.2));
+      float ca2 = vnoise(vWorld.xz * 4.6 - vec2(uTime * 0.8, uTime * 0.35));
+      float caustic = pow(clamp(ca * ca2 * 2.6, 0.0, 1.0), 2.0);
+      body += vec3(0.35, 0.48, 0.55) * caustic
+        * (1.0 - smoothstep(0.4, 2.2, depth)) * 0.55;
+      base = mix(body, skyRef, clamp(fres * 1.35, 0.0, 0.92));
+      // Dusk sun/moon glint path on the perturbed normal.
+      vec3 L = normalize(vec3(-0.45, 0.62, 0.64));
+      float spec = pow(max(dot(reflect(-L, wN), V), 0.0), 160.0);
+      base += vec3(1.0, 0.72, 0.45) * spec * 1.15;
+      float sparkle = pow(clamp(n1.z * 0.5 + n2.z * 0.5, 0.0, 1.0), 6.0);
+      base += vec3(0.45, 0.55, 0.75) * sparkle * 0.35;
+      // Shore foam: depth-driven lace bands washing in and out.
+      float foamBand = smoothstep(0.55, 0.06, depth);
+      float lace = 0.5 + 0.5 * sin(depth * 26.0 - uTime * 1.9
+        + vnoise(vWorld.xz * 1.8) * 7.0);
+      float foamN = vnoise(vWorld.xz * 3.4 + vec2(uTime * 0.6, -uTime * 0.25));
+      float foam = foamBand * smoothstep(0.55, 0.92, lace * 0.55 + foamN * 0.5);
+      base = mix(base, vec3(0.66, 0.74, 0.84), foam * 0.55);
+      waterFoam = foam;
     }
     if (mat == 3) { // plaster: grain, hairline cracks, rain stains, moss foot
       float grain = vnoise(uv * 46.0);
@@ -199,10 +231,11 @@ void main() {
   vec3 L = normalize(vec3(-0.45, 0.62, 0.64));
   float diff = clamp(dot(N, L), 0.0, 1.0);
   color *= 0.88 + diff * 0.28 + max(N.y, 0.0) * 0.08;
-  if (mat == 2) { // fresnel sky mirror at grazing angles
+  if (mat == 2) { // grazing mirror + foam stays bright through grading
     vec3 V = normalize(uCam - vWorld);
-    float fres = pow(1.0 - max(dot(V, vec3(0.0, 1.0, 0.0)), 0.0), 2.4);
-    color = mix(color, vec3(0.30, 0.38, 0.58), fres * 0.55);
+    float fres = pow(1.0 - max(dot(V, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+    color = mix(color, vec3(0.34, 0.40, 0.60), fres * 0.38);
+    color = mix(color, vec3(0.72, 0.79, 0.88), waterFoam * 0.35);
   }
   // Warm pools: stone lamps reach 11 m, towers 42 m (radii arrive per beacon).
   // Two-layer falloff: a broad golden wash plus a bright heart, so lit ground
@@ -220,15 +253,23 @@ void main() {
       color += warm * heart * 0.05 * sin(uTime * 2.3 + b.x * 0.7 + b.y * 1.3);
     }
   }
-  if (mat == 2) { // lamp/tower reflections shimmering on the river
+  if (mat == 2) { // lamp reflections: elongated glitter streaks toward viewer
+    vec3 V = normalize(uCam - vWorld);
+    vec2 viewDir = normalize(V.xz + vec2(0.0001));
+    vec2 perpDir = vec2(-viewDir.y, viewDir.x);
     for (int i = 0; i < 14; i++) {
       vec4 b = uBeacons[i];
       if (b.w <= 0.001) continue;
-      float d = distance(vWorld.xz, b.xy);
-      float streak = smoothstep(b.z * 1.4, 0.0, d) * b.w;
-      float shimmer = 0.6 + 0.4 * sin(vWorld.x * 7.0 + vWorld.z * 11.0
-        + uTime * 3.2 + b.x);
-      color += vec3(1.0, 0.66, 0.28) * streak * shimmer * 0.32;
+      vec2 rel = vWorld.xz - b.xy;
+      float along = dot(rel, viewDir);   // >0 between lamp and camera
+      float perp = abs(dot(rel, perpDir));
+      float width = 0.30 + max(along, 0.0) * 0.055;
+      float streak = exp(-perp * perp / (width * width))
+        * exp(-max(along, 0.0) * 0.055)
+        * smoothstep(-6.0, 1.5, along) * b.w;
+      float glitter = 0.35 + 0.65 * pow(vnoise(
+        vWorld.xz * vec2(3.2, 7.5) + vec2(0.0, uTime * 1.7 + b.x)), 1.6);
+      color += vec3(1.0, 0.62, 0.24) * streak * glitter * 0.85;
     }
   }
   // Emissive parts: lamp cores, tower fire, lit windows, the golden route.
@@ -255,7 +296,11 @@ void main() {
   graded = mix(vec3(lum), graded, 1.14);
   graded += mix(vec3(-0.012, 0.004, 0.030), vec3(0.030, 0.012, -0.018),
     smoothstep(0.12, 0.75, lum));
-  fragColor = vec4(graded, mat == 2 ? vGlow : uAlpha);
+  float wAlpha = mat == 2
+    ? clamp(vGlow * (0.35 + 0.75 * smoothstep(0.0, 1.8, vColor.r * 4.2))
+        + waterFoam * 0.55, 0.0, 0.96)
+    : uAlpha;
+  fragColor = vec4(graded, wAlpha);
 }`;
 
 export const SKY_VERT = `#version 300 es

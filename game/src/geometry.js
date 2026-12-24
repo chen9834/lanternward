@@ -16,8 +16,8 @@ const C = {
   rock: hex(0x7d8499), stoneDark: hex(0x4a5064), roof: hex(0x8a4a3a),
   roofBlue: hex(0x3a4a6e), wall: hex(0xc9bda2), timber: hex(0x5a3d2b),
   lampCore: hex(0xfff0b3), towerFire: hex(0xff9d2e), window: hex(0xffca66),
-  routeGold: hex(0xffb338), water: hex(0x35607f), sail: hex(0xe8d9b0),
-  cloth: hex(0xd8d2c5), skin: hex(0xc89878), hat: hex(0xb08a4a),
+  routeGold: hex(0xffb338), water: hex(0x35607f), sail: hex(0xd9c69a),
+  cloth: hex(0xb8ab90), skin: hex(0xc89878), hat: hex(0xb08a4a),
   trunk: hex(0x4a3423), snow: hex(0xcfd8ea),
 };
 
@@ -83,20 +83,21 @@ export class MeshBuilder {
     this.tri(a, c, d, color, glow, shade, mat);
   }
   // Quad with a colour per corner, for smooth terrain blending.
-  quadVC(a, b, c, d, ca, cb, cc, cd, glow = 0, mat = -1) {
+  quadVC(a, b, c, d, ca, cb, cc, cd, glow = 0, mat = -1, normals = null) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const nl = Math.hypot(nx, ny, nz) || 1;
     const n = [nx / nl, ny / nl, nz / nl];
-    this.vert(...a, ca, glow, 1, mat, n); this.vert(...b, cb, glow, 1, mat, n);
-    this.vert(...c, cc, glow, 1, mat, n);
-    this.vert(...a, ca, glow, 1, mat, n); this.vert(...c, cc, glow, 1, mat, n);
-    this.vert(...d, cd, glow, 1, mat, n);
+    const ns = normals || [n, n, n, n];
+    this.vert(...a, ca, glow, 1, mat, ns[0]); this.vert(...b, cb, glow, 1, mat, ns[1]);
+    this.vert(...c, cc, glow, 1, mat, ns[2]);
+    this.vert(...a, ca, glow, 1, mat, ns[0]); this.vert(...c, cc, glow, 1, mat, ns[2]);
+    this.vert(...d, cd, glow, 1, mat, ns[3]);
   }
   // Quad with per-corner alpha in the glow channel (water surface).
-  quadAlpha(a, b, c, d, color, alphas, mat) {
-    const cols = [color, color, color, color];
+  quadAlpha(a, b, c, d, color, alphas, mat, colors = null) {
+    const cols = colors || [color, color, color, color];
     const pts = [a, b, c, d];
     const idx = [0, 1, 2, 0, 2, 3];
     for (const i of idx) {
@@ -205,8 +206,17 @@ function buildTerrain(mb) {
       const pts = [[x, z], [x + step, z], [x + step, z + step], [x, z + step]];
       const corners = pts.map(([cx, cz]) => [cx, terrainHeight(cx, cz), cz]);
       const cols = pts.map(([cx, cz], i) => terrainColor(cx, cz, corners[i][1]));
+      // Smooth per-vertex normals: flat quad normals drew a 2 m grid of
+      // light seams across every slope (Hao white-line report).
+      const ns = pts.map(([cx, cz]) => {
+        const e = 1.6;
+        const gx = terrainHeight(cx + e, cz) - terrainHeight(cx - e, cz);
+        const gz = terrainHeight(cx, cz + e) - terrainHeight(cx, cz - e);
+        const l = Math.hypot(gx, 2 * e, gz) || 1;
+        return [-gx / l, 2 * e / l, -gz / l];
+      });
       mb.quadVC(corners[0], corners[1], corners[2], corners[3],
-        cols[0], cols[1], cols[2], cols[3], 0, MAT.terrain);
+        cols[0], cols[1], cols[2], cols[3], 0, MAT.terrain, ns);
     }
   }
   // Wet riverbed ribbon under the transparent surface: dark pebbles the
@@ -227,22 +237,32 @@ function buildTerrain(mb) {
 // (guarded landmark pads) fade out instead of slicing through terrain.
 export function buildWater() {
   const mb = new MeshBuilder();
-  const offs = [-8.2, -6.4, -4.6, -3.0, -1.5, 0, 1.5, 3.0, 4.6, 6.4, 8.2];
-  const alpha = [0, 0.24, 0.52, 0.74, 0.86, 0.92, 0.86, 0.74, 0.52, 0.24, 0];
-  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 2) {
+  const offs = [-8.6, -7.2, -5.8, -4.5, -3.3, -2.2, -1.1, 0,
+    1.1, 2.2, 3.3, 4.5, 5.8, 7.2, 8.6];
+  // Per-vertex data rides in colour: r = normalised depth (drives
+  // absorption alpha + foam), g = normalised shore distance.
+  const pt = (xx, off) => {
+    const z = riverZ(xx) + off;
+    const y = waterYAt(xx);
+    const depth = Math.max(0, y - terrainHeight(xx, z));
+    return {
+      p: [xx, y, z], depth,
+      col: [Math.min(1, depth / 4.2), Math.min(1, Math.abs(off) / 8.6), 0],
+      alpha: Math.min(0.94, 0.10 + depth * 0.30),
+    };
+  };
+  for (let x = VALLEY.xMin; x < VALLEY.xMax; x += 1.6) {
     const depth0 = waterYAt(x) - terrainHeight(x, riverZ(x));
-    const depth1 = waterYAt(x + 2) - terrainHeight(x + 2, riverZ(x + 2));
-    const fade0 = Math.min(1, Math.max(0, depth0 / 1.6));
-    const fade1 = Math.min(1, Math.max(0, depth1 / 1.6));
+    const depth1 = waterYAt(x + 1.6) - terrainHeight(x + 1.6, riverZ(x + 1.6));
+    const fade0 = Math.min(1, Math.max(0, depth0 / 1.4));
+    const fade1 = Math.min(1, Math.max(0, depth1 / 1.4));
     if (fade0 <= 0.01 && fade1 <= 0.01) continue;
     for (let i = 0; i < offs.length - 1; i++) {
-      const pt = (xx, off) => [xx, waterYAt(xx), riverZ(xx) + off];
-      mb.quadAlpha(pt(x, offs[i]), pt(x + 2, offs[i]),
-        pt(x + 2, offs[i + 1]), pt(x, offs[i + 1]),
-        hex(0x1d4468),
-        [alpha[i] * fade0, alpha[i] * fade1,
-         alpha[i + 1] * fade1, alpha[i + 1] * fade0],
-        MAT.water);
+      const a = pt(x, offs[i]), b = pt(x + 1.6, offs[i]);
+      const c = pt(x + 1.6, offs[i + 1]), d = pt(x, offs[i + 1]);
+      mb.quadAlpha(a.p, b.p, c.p, d.p, hex(0x1d4468),
+        [a.alpha * fade0, b.alpha * fade1, c.alpha * fade1, d.alpha * fade0],
+        MAT.water, [a.col, b.col, c.col, d.col]);
     }
   }
   return { builder: mb };
@@ -251,37 +271,67 @@ export function buildWater() {
 function buildRoute(mb, litLamps) {
   // Continuous golden pilgrim ribbon: bright where lamps already burn,
   // a dim blue-grey thread ahead so the road reads as one journey.
+  // Heights are slope-limited globally: sampling groundHeight raw made
+  // a steep blue wall/pipe where the route crosses the bridge footprint.
+  const samples = [];
   for (let i = 0; i < ROUTE.length - 1; i++) {
     const [ax, az] = ROUTE[i], [bx, bz] = ROUTE[i + 1];
     const len = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(2, Math.floor(len / 2.2));
-    const litSeg = i <= litLamps + 2;
-    for (let sIdx = 0; sIdx < steps; sIdx++) {
-      const t0 = sIdx / steps, t1 = (sIdx + 1) / steps;
-      const px = ax + (bx - ax) * t0, pz = az + (bz - az) * t0;
-      const qx = ax + (bx - ax) * t1, qz = az + (bz - az) * t1;
-      const dx = (bz - az) / len, dz = -(bx - ax) / len;
-      const wdt = litSeg ? 0.54 : 0.27; // 25% slimmer, soft-edged ribbon
-      const col = litSeg ? hex(0xd47324) : hex(0x46587e);
-      const edge = col.map((v) => v * 0.30);
-      const glow = litSeg ? 0.30 : 0.10;
-      const py0 = terrainHeight(px, pz) + 0.30, py1 = terrainHeight(qx, qz) + 0.30;
-      // Two half-strips: dim feathered edge rising to the bright centre line.
-      mb.quadVC([px - dx * wdt, py0, pz - dz * wdt], [px, py0 + 0.05, pz],
-        [qx, py1 + 0.05, qz], [qx - dx * wdt, py1, qz - dz * wdt],
-        edge, col, col, edge, glow, 0);
-      mb.quadVC([px, py0 + 0.05, pz], [px + dx * wdt, py0, pz + dz * wdt],
-        [qx + dx * wdt, py1, qz + dz * wdt], [qx, py1 + 0.05, qz],
-        col, edge, edge, col, glow, 0);
-      if (litSeg) {  // continuous amber heart-line #ffb338, never neon
-        mb.quad(
-          [px - dx * 0.19, terrainHeight(px, pz) + 0.38, pz - dz * 0.19],
-          [px + dx * 0.19, terrainHeight(px, pz) + 0.38, pz + dz * 0.19],
-          [qx + dx * 0.19, terrainHeight(qx, qz) + 0.38, qz + dz * 0.19],
-          [qx - dx * 0.19, terrainHeight(qx, qz) + 0.38, qz - dz * 0.19],
-          hex(0xffb338), 0.62, 1,
-        );
-      }
+    const steps = Math.max(2, Math.floor(len / 0.9));
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      samples.push({ x, z, seg: i, dx: (bz - az) / len, dz: -(bx - ax) / len,
+        y: terrainHeight(x, z) + 0.30 }); // route hugs ground, never deck pipe
+    }
+  }
+  const [lx, lz] = ROUTE[ROUTE.length - 1];
+  samples.push({ x: lx, z: lz, seg: ROUTE.length - 2, dx: 0, dz: 1,
+    y: terrainHeight(lx, lz) + 0.30 });
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 1; i < samples.length; i++) {
+      const d = Math.hypot(samples[i].x - samples[i - 1].x,
+        samples[i].z - samples[i - 1].z);
+      const maxDy = d * 0.55;
+      samples[i].y = Math.min(samples[i - 1].y + maxDy,
+        Math.max(samples[i - 1].y - maxDy, samples[i].y));
+    }
+    for (let i = samples.length - 2; i >= 0; i--) {
+      const d = Math.hypot(samples[i].x - samples[i + 1].x,
+        samples[i].z - samples[i + 1].z);
+      const maxDy = d * 0.55;
+      samples[i].y = Math.min(samples[i + 1].y + maxDy,
+        Math.max(samples[i + 1].y - maxDy, samples[i].y));
+    }
+  }
+  for (let i = 0; i < samples.length - 1; i++) {
+    const a = samples[i], b = samples[i + 1];
+    const litSeg = a.seg <= litLamps + 2;
+    if (!litSeg && i % 4 >= 2) continue; // dim thread = dotted guide, no pipe
+    const wdt = litSeg ? 0.46 : 0.15;
+    const col = litSeg ? hex(0xd47324) : hex(0x6a6a72); // dim warm-grey thread
+    const edge = col.map((v) => v * 0.30);
+    const glow = litSeg ? 0.30 : 0.10;
+    // Corner heights hug terrain individually: centre-height ribbons
+    // became vertical blue walls/pipes across slopes and the gorge.
+    const gy = (x, z) => terrainHeight(x, z) + 0.30;
+    const aL = [a.x - a.dx * wdt, a.z - a.dz * wdt];
+    const aR = [a.x + a.dx * wdt, a.z + a.dz * wdt];
+    const bL = [b.x - b.dx * wdt, b.z - b.dz * wdt];
+    const bR = [b.x + b.dx * wdt, b.z + b.dz * wdt];
+    mb.quadVC([aL[0], gy(...aL), aL[1]], [a.x, gy(a.x, a.z) + 0.02, a.z],
+      [b.x, gy(b.x, b.z) + 0.02, b.z], [bL[0], gy(...bL), bL[1]],
+      edge, col, col, edge, glow, 0);
+    mb.quadVC([a.x, gy(a.x, a.z) + 0.02, a.z], [aR[0], gy(...aR), aR[1]],
+      [bR[0], gy(...bR), bR[1]], [b.x, gy(b.x, b.z) + 0.02, b.z],
+      col, edge, edge, col, glow, 0);
+    if (litSeg) {
+      mb.quad(
+        [a.x - a.dx * 0.19, a.y + 0.08, a.z - a.dz * 0.19],
+        [a.x + a.dx * 0.19, a.y + 0.08, a.z + a.dz * 0.19],
+        [b.x + b.dx * 0.19, b.y + 0.08, b.z + b.dz * 0.19],
+        [b.x - b.dx * 0.19, b.y + 0.08, b.z - b.dz * 0.19],
+        hex(0xffb338), 0.62, 1);
     }
   }
 }
@@ -576,7 +626,7 @@ function buildBridge(mb) {
     const wx = cx + lx * cos, wz = cz - lx * sin;
     mb.box(wx, y, wz, 2.05, 0.85, 4.6, C.rock, 0, yaw);
     for (const sgn of [1, -1]) { // rail posts sunk into the deck (solid)
-      colliderSink.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5 });
+      colliderSink.push({ x: wx + sgn * 2.1 * sin, z: wz + sgn * 2.1 * cos, r: 0.5, y0: y - 0.6, y1: y + 2.2 }); // rails only block on deck, not under arch
       mb.box(wx + sgn * 2.1 * sin, y + 0.75, wz + sgn * 2.1 * cos,
         0.26, 1.7, 0.26, C.stoneDark, 0, yaw);
       if (i < 8) { // sloped handrail + mid rail following the arch
@@ -608,9 +658,55 @@ function buildBridge(mb) {
     mb.quad([ax + px, y0, az + pz], [ax - px, y0, az - pz],
       [bx - px, y1, bz - pz], [bx + px, y1, bz + pz], C.stoneDark, 0, 0.7);
   }
+  // --- Bridge underside, finished for the under-arch view (Hao photo):
+  // voussoir arch rings on both faces, spandrel walls closing deck-to-
+  // arch, cross beams under the barrel, hanging lanterns, wing walls.
+  for (let i = -8; i <= 8; i++) {
+    const t = i / 8, lx = t * 15;
+    const yTop = 11.5 + (1 - t * t) * 4.6;
+    const wx = cx + lx * cos, wz = cz - lx * sin;
+    for (const sgn of [1, -1]) {
+      const fx = wx + sgn * 2.32 * sin, fz = wz + sgn * 2.32 * cos;
+      // Arch ring stones following the curve, alternating shades.
+      mb.box(fx, yTop - 0.55, fz, 1.95, 1.15, 0.34,
+        i % 2 ? C.rock : C.stoneDark, 0, yaw);
+      // Spandrel wall from arch ring up to deck edge (no see-through gap).
+      mb.box(fx, yTop + 0.18, fz, 1.95, 0.75, 0.30, C.stoneDark, 0, yaw);
+    }
+    if (i % 2 === 0) { // cross beams under the barrel
+      mb.box(wx, yTop - 1.05, wz, 0.5, 0.5, 4.7, C.timber, 0, yaw);
+    }
+  }
+  // Hanging lanterns under the arch crown, chains to the barrel.
+  for (const lx of [-4.5, 0, 4.5]) {
+    const t = lx / 15;
+    const yTop = 11.5 + (1 - t * t) * 4.6;
+    const wx = cx + lx * cos, wz = cz - lx * sin;
+    mb.box(wx, yTop - 0.75, wz, 0.09, 1.1, 0.09, C.timber);
+    mb.box(wx, yTop - 1.55, wz, 0.52, 0.62, 0.52, C.lampCore, 1.5);
+    mb.roof(wx, yTop - 1.18, wz, 0.85, 0.32, 0.85, C.roofBlue, yaw);
+  }
+  // Abutment wing walls flaring into the banks at both ends.
   for (const end of [-15, 15]) {
     const wx = cx + end * cos, wz = cz - end * sin;
-    colliderSink.push({ x: wx, z: wz, r: 2.3 });
+    for (const sgn of [1, -1]) {
+      for (let k = 0; k < 3; k++) {
+        const along = end + Math.sign(end) * (1.2 + k * 1.7);
+        const out = sgn * (2.6 + k * 0.9);
+        const px2 = cx + along * cos + out * sin;
+        const pz2 = cz - along * sin + out * cos;
+        const gy = terrainHeight(px2, pz2);
+        const top = 12.4 - k * 0.9;
+        mb.box(px2, (gy - 1.4 + top) / 2, pz2, 1.9, top - gy + 1.4, 0.8,
+          k % 2 ? C.rock : C.stoneDark, 0, yaw + sgn * 0.35);
+      }
+    }
+  }
+  for (const end of [-15, 15]) {
+    const wx = cx + end * cos, wz = cz - end * sin;
+    for (const sgn of [1, -1]) { // pier sides only: centre stays walkable
+      colliderSink.push({ x: wx + sgn * 2.7 * sin, z: wz + sgn * 2.7 * cos, r: 1.5 });
+    }
     const pierBottom = Math.min(terrainHeight(wx, wz), 4.4) - 1.6;
     mb.box(wx, (pierBottom + 12) / 2, wz, 3.4, 12 - pierBottom, 5.0,
       C.stoneDark, 0, yaw);
@@ -622,17 +718,16 @@ function buildBridge(mb) {
 // (12-gon, alternating shades) so near trees read as solid modelled
 // foliage, never flat translucent cones.
 function buildPine(mb, x, h, z, s, dark = false) {
-  mb.cone(x, h - 0.15, z, 0.55 * s, 0.9 * s, C.trunk, 0, 8); // root flare
-  mb.box(x, h + 1.1 * s, z, 0.45 * s, 2.2 * s, 0.45 * s, C.trunk);
+  mb.cone(x, h - 0.35, z, 0.62 * s, 1.1 * s, C.trunk, 0, 8); // root flare, sunk
+  mb.box(x, h + 2.4 * s, z, 0.45 * s, 5.6 * s, 0.45 * s, C.trunk); // trunk through tiers
   const tiers = dark
     ? [[2.5, 2.0, 3.8, 0x173d38], [1.9, 4.2, 3.2, 0x1c423e], [1.2, 6.0, 2.4, 0x24504a]]
     : [[2.25, 1.6, 3.4, 0x1c423e], [1.8, 3.4, 3.0, 0x24504a],
        [1.3, 5.0, 2.6, 0x2f6a54], [0.78, 6.4, 2.0, 0x3a7a5c]];
   for (const [r, y0, hh, col] of tiers) {
-    mb.cone(x, h + y0 * s, z, r * s, hh * s, hex(col), 0, 12);
-    // drooping branch skirt under each tier for silhouette depth
-    mb.cone(x, h + (y0 - 0.35) * s, z, r * 1.08 * s, hh * 0.34 * s,
-      hex(0x173d38), 0, 12);
+    // Each tier starts below the previous tier's rim and overlaps the
+    // trunk, so no leaf disc floats or clips through its neighbour.
+    mb.cone(x, h + (y0 - 0.55) * s, z, r * s, (hh + 0.55) * s, hex(col), 0, 12);
   }
 }
 
@@ -672,7 +767,7 @@ function buildNature(mb) {
       (p) => Math.hypot(x - p.x, z - p.z) < 16)) continue; // never pierce houses
     const s = 0.6 + rand() * 2.0;
     if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
-    mb.sphere(x, h + s * 0.22, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
+    mb.sphere(x, h + s * 0.08, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
   }
   for (let i = 0; i < 820; i++) {  // bushes and grass tufts
     const x = seededRange(rand, -196, 196);
@@ -687,14 +782,14 @@ function buildNature(mb) {
     if (nearRoute) continue;
     if (rand() > 0.45) {
       const bs = 0.7 + rand() * 1.1;
-      mb.cone(x, h - 0.1, z, bs, bs * 0.95,
+      mb.cone(x, h - 0.45, z, bs, bs * 1.15,
         rand() > 0.5 ? hex(0x2c5f4c) : hex(0x38684e), 0, 7);
-      mb.cone(x + bs * 0.5, h - 0.1, z + bs * 0.3, bs * 0.65, bs * 0.7,
+      mb.cone(x + bs * 0.5, h - 0.4, z + bs * 0.3, bs * 0.65, bs * 0.95,
         hex(0x42755a), 0, 6);
     } else {
       for (let g = 0; g < 3; g++) {
-        mb.cone(x + (rand() - 0.5) * 1.2, h - 0.05, z + (rand() - 0.5) * 1.2,
-          0.32, 0.85 + rand() * 0.7, hex(0x5d8a6a), 0, 5);
+        mb.cone(x + (rand() - 0.5) * 1.2, h - 0.35, z + (rand() - 0.5) * 1.2,
+          0.34, 1.1 + rand() * 0.7, hex(0x5d8a6a), 0, 5);
       }
     }
   }
@@ -722,9 +817,9 @@ function buildForeground(mb) {
     const s = 0.8 + rand() * 1.3;
     colliderSink.push({ x, z, r: s * 0.9 });
     mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
-    mb.cone(x + s + 0.6, h - 0.1, z + 0.5, 0.85 + rand() * 0.6, 1.1 + rand() * 0.7,
+    mb.cone(x + s + 0.6, h - 0.45, z + 0.5, 0.85 + rand() * 0.6, 1.45 + rand() * 0.7,
       hex(0x2c5f4c), 0, 7);
-    mb.cone(x - s - 0.4, h - 0.05, z - 0.6, 0.4, 0.95, hex(0x5d8a6a), 0, 5);
+    mb.cone(x - s - 0.4, h - 0.35, z - 0.6, 0.42, 1.25, hex(0x5d8a6a), 0, 5);
   }
   // Dark framing pines/boulders for the cover's empty lower corners.
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
@@ -752,9 +847,9 @@ function buildForeground(mb) {
 
 // The lamp-keeper: wide asymmetric straw hat, square oil chest on the back,
 // short forked wind-board with a triangular paper sail. No cloak anywhere.
-export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0) {
+export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0, groundY = null) {
   const sail = sailUp === true ? 1 : sailUp === false ? 0 : sailUp || 0;
-  const y = groundHeight(px, pz) + 0.55 + bob; // rides bridge deck, no clip
+  const y = (groundY ?? groundHeight(px, pz)) + 0.55 + bob; // stateful layer: deck only when stepped on
   const cos = Math.cos(heading), sin = Math.sin(heading);
   const at = (lx, lz) => [px + lx * cos + lz * sin, pz - lx * sin + lz * cos];
   // Wind-board: twin forked planks.
