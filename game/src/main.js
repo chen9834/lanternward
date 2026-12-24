@@ -233,6 +233,7 @@ function igniteCheck() {
     if (Math.hypot(player.x - lamp.x, player.z - lamp.z) < 6.5) {
       state.lamps[i] = true;
       worldDirty = true;
+      saveProgress();
       igniteFx = { x: lamp.x, z: lamp.z, y: terrainHeight(lamp.x, lamp.z) + 3.4, t0: state.time, big: false };
       lampBell(i);
       showBanner(`石灯长明 · ${litCount().lamps}/10`, 1.6);
@@ -244,6 +245,7 @@ function igniteCheck() {
       state.towers[i] = true;
       state.villages[i] = true;
       worldDirty = true;
+      saveProgress();
       igniteFx = {
         x: tower.x, z: tower.z,
         y: tower.baseY + tower.height * 0.95, t0: state.time, big: true,
@@ -258,6 +260,33 @@ function igniteCheck() {
 const questState = { bridge: 'open', bell: 'open' };
 const BRIDGE_LAMP = { x: -6, z: 13 };
 const BELL_SPOT = { x: 58, z: -38 };
+// Crash/reload guard: progress survives a tab reload (the bridge-area
+// flash-back-to-spawn Hao hit), restored on load outside storyboard mode.
+function saveProgress() {
+  if (shot) return;
+  try {
+    sessionStorage.setItem('lanternward-save', JSON.stringify({
+      towers: state.towers, lamps: state.lamps, villages: state.villages,
+      quests: questState, x: player.x, z: player.z, heading: player.heading,
+    }));
+  } catch { /* storage unavailable: play on without it */ }
+}
+function restoreProgress() {
+  if (shot) return false;
+  try {
+    const raw = sessionStorage.getItem('lanternward-save');
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    if (!Array.isArray(d.lamps) || !Number.isFinite(d.x)) return false;
+    state.towers = d.towers; state.lamps = d.lamps; state.villages = d.villages;
+    Object.assign(questState, d.quests);
+    player.x = d.x; player.z = d.z; player.heading = d.heading;
+    camYaw = d.heading; camYawSm = d.heading;
+    worldDirty = true;
+    resetLog.push({ reason: 'restored-after-reload', at: Math.round(performance.now()) });
+    return true;
+  } catch { return false; }
+}
 function questDoneCount() {
   return (questState.bridge === 'done' ? 1 : 0) + (questState.bell === 'done' ? 1 : 0);
 }
@@ -265,6 +294,7 @@ function questCheck() {
   if (questState.bridge === 'open'
     && Math.hypot(player.x - BRIDGE_LAMP.x, player.z - BRIDGE_LAMP.z) < 7) {
     questState.bridge = 'done';
+    saveProgress();
     igniteFx = { x: BRIDGE_LAMP.x, z: BRIDGE_LAMP.z,
       y: terrainHeight(BRIDGE_LAMP.x, BRIDGE_LAMP.z) + 3.4, t0: state.time, big: false };
     lampBell(4);
@@ -273,6 +303,7 @@ function questCheck() {
   if (questState.bell === 'open'
     && Math.hypot(player.x - BELL_SPOT.x, player.z - BELL_SPOT.z) < 6) {
     questState.bell = 'done';
+    saveProgress();
     lampBell(2); lampBell(4);
     showBanner('支线完成 · 找回走失的铜铃', 2.6);
   }
@@ -386,6 +417,9 @@ addEventListener('pointermove', (e) => {
   lastMouse = [e.clientX, e.clientY];
 });
 function resetGame(reason = 'api') {
+  if (reason === 'double-R') {
+    try { sessionStorage.removeItem('lanternward-save'); } catch { /* noop */ }
+  }
   resetLog.push({ reason, at: Math.round(performance.now()) });
   state.towers = [false, false, false];
   state.lamps = new Array(10).fill(false);
@@ -1014,6 +1048,8 @@ function frame(now) {
   });
   if (!shot) requestAnimationFrame(frame);
 }
+restoreProgress();
+setInterval(saveProgress, 4000);
 requestAnimationFrame(frame);
 window.__lanternward = {
   state, player, litCount, questState, questDoneCount, resetGame,
