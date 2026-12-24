@@ -184,7 +184,7 @@ function terrainColor(x, z, h) {
     * Math.cos(z * 0.038 - x * 0.02);
   let color = mixc(hex(0x2e4f76), hex(0x365f7c), patch * 0.55); // deep indigo meadow, soft patches
   color = mixc(color, hex(0x40598c), (h - 14) / 24);            // cold high ground
-  color = mixc(color, hex(0x5d6a86), (slope - 1.1) / 2.4);       // exposed rock
+  color = mixc(color, hex(0x565e70), (slope - 0.55) / 1.5);       // exposed rock
   color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
   const riverDist = Math.abs(z - riverZ(x));
   if (riverDist < 13) { // wet pebble riverbed under the transparent water
@@ -739,7 +739,9 @@ function buildNature(mb) {
     const z = seededRange(rand, -128, 128);
     const h = terrainHeight(x, z);
     if (h < 8 || h > 44) continue;
-    if (Math.abs(z - riverZ(x)) < 10) continue;
+    if (Math.abs(z - riverZ(x)) < 11) continue;
+    if (Math.abs(terrainHeight(x + 2, z) - h)
+      + Math.abs(terrainHeight(x, z + 2) - h) > 1.3) continue;
     let nearLandmark = false;
     for (const p of [...TOWERS, ...VILLAGES, ...LAMPS]) {
       if (Math.hypot(x - p.x, z - p.z) < 13) { nearLandmark = true; break; }
@@ -767,14 +769,17 @@ function buildNature(mb) {
       (p) => Math.hypot(x - p.x, z - p.z) < 16)) continue; // never pierce houses
     const s = 0.6 + rand() * 2.0;
     if (s > 0.9) colliderSink.push({ x, z, r: s * 0.72 });
-    mb.sphere(x, h + s * 0.08, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
+    mb.sphere(x, h - s * 0.18, z, s, rand() > 0.6 ? C.rock : C.stoneDark, 0, -1, 0.66);
   }
   for (let i = 0; i < 820; i++) {  // bushes and grass tufts
     const x = seededRange(rand, -196, 196);
     const z = seededRange(rand, -126, 126);
     const h = terrainHeight(x, z);
     if (h < 7 || h > 40) continue;
-    if (Math.abs(z - riverZ(x)) < 8) continue;
+    if (Math.abs(z - riverZ(x)) < 10) continue;
+    const bslope = Math.abs(terrainHeight(x + 1.5, z) - h)
+      + Math.abs(terrainHeight(x, z + 1.5) - h);
+    if (bslope > 0.65) continue; // no foliage cones on gorge walls
     let nearRoute = false;
     for (const [rx, rz] of ROUTE) {
       if (Math.hypot(x - rx, z - rz) < 6) { nearRoute = true; break; }
@@ -782,9 +787,9 @@ function buildNature(mb) {
     if (nearRoute) continue;
     if (rand() > 0.45) {
       const bs = 0.7 + rand() * 1.1;
-      mb.cone(x, h - 0.45, z, bs, bs * 1.15,
+      mb.cone(x, h - 0.75, z, bs, bs * 1.15,
         rand() > 0.5 ? hex(0x2c5f4c) : hex(0x38684e), 0, 7);
-      mb.cone(x + bs * 0.5, h - 0.4, z + bs * 0.3, bs * 0.65, bs * 0.95,
+      mb.cone(x + bs * 0.5, terrainHeight(x + bs * 0.5, z + bs * 0.3) - 0.7, z + bs * 0.3, bs * 0.65, bs * 0.95,
         hex(0x42755a), 0, 6);
     } else {
       for (let g = 0; g < 3; g++) {
@@ -817,9 +822,11 @@ function buildForeground(mb) {
     const s = 0.8 + rand() * 1.3;
     colliderSink.push({ x, z, r: s * 0.9 });
     mb.sphere(x, h + s * 0.32, z, s, rand() > 0.5 ? C.rock : C.stoneDark, 0, -1, 0.72);
-    mb.cone(x + s + 0.6, h - 0.45, z + 0.5, 0.85 + rand() * 0.6, 1.45 + rand() * 0.7,
-      hex(0x2c5f4c), 0, 7);
-    mb.cone(x - s - 0.4, h - 0.35, z - 0.6, 0.42, 1.25, hex(0x5d8a6a), 0, 5);
+    if (Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h) < 1.0
+      && Math.abs(z - riverZ(x)) > 11) mb.cone(x + s + 0.6, terrainHeight(x + s + 0.6, z + 0.5) - 0.75, z + 0.5,
+      0.85 + rand() * 0.6, 1.45 + rand() * 0.7, hex(0x2c5f4c), 0, 7);
+    mb.cone(x - s - 0.4, terrainHeight(x - s - 0.4, z - 0.6) - 0.65, z - 0.6,
+      0.42, 1.25, hex(0x5d8a6a), 0, 5);
   }
   // Dark framing pines/boulders for the cover's empty lower corners.
   for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {

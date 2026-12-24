@@ -151,28 +151,27 @@ void main() {
       skyRef += vec3(0.35, 0.20, 0.08) * pow(clamp(R.x * -0.5 + 0.5, 0.0, 1.0), 3.0);
       // Depth absorption: clear teal shallows -> deep indigo channel,
       // with refracted caustic light dancing on the pebble bed.
-      vec3 shallow = vec3(0.055, 0.20, 0.30);
-      vec3 deep = vec3(0.020, 0.075, 0.17);
+      vec3 shallow = vec3(0.030, 0.13, 0.22);
+      vec3 deep = vec3(0.012, 0.050, 0.12);
       vec3 body = mix(shallow, deep, smoothstep(0.15, 2.6, depth));
       float ca = vnoise(vWorld.xz * 2.2 + vec2(uTime * 0.55, uTime * 0.2));
       float ca2 = vnoise(vWorld.xz * 4.6 - vec2(uTime * 0.8, uTime * 0.35));
       float caustic = pow(clamp(ca * ca2 * 2.6, 0.0, 1.0), 2.0);
-      body += vec3(0.35, 0.48, 0.55) * caustic
-        * (1.0 - smoothstep(0.4, 2.2, depth)) * 0.55;
-      base = mix(body, skyRef, clamp(fres * 1.35, 0.0, 0.92));
+      body += vec3(0.22, 0.32, 0.38) * caustic
+        * (1.0 - smoothstep(0.4, 2.2, depth)) * 0.30;
+      base = mix(body, skyRef * 0.72, clamp(fres * 0.95, 0.0, 0.78));
       // Dusk sun/moon glint path on the perturbed normal.
       vec3 L = normalize(vec3(-0.45, 0.62, 0.64));
       float spec = pow(max(dot(reflect(-L, wN), V), 0.0), 160.0);
-      base += vec3(1.0, 0.72, 0.45) * spec * 1.15;
+      base += vec3(1.0, 0.72, 0.45) * spec * 0.55;
       float sparkle = pow(clamp(n1.z * 0.5 + n2.z * 0.5, 0.0, 1.0), 6.0);
-      base += vec3(0.45, 0.55, 0.75) * sparkle * 0.35;
+      base += vec3(0.30, 0.38, 0.55) * sparkle * 0.14;
       // Shore foam: depth-driven lace bands washing in and out.
-      float foamBand = smoothstep(0.55, 0.06, depth);
-      float lace = 0.5 + 0.5 * sin(depth * 26.0 - uTime * 1.9
-        + vnoise(vWorld.xz * 1.8) * 7.0);
-      float foamN = vnoise(vWorld.xz * 3.4 + vec2(uTime * 0.6, -uTime * 0.25));
-      float foam = foamBand * smoothstep(0.55, 0.92, lace * 0.55 + foamN * 0.5);
-      base = mix(base, vec3(0.66, 0.74, 0.84), foam * 0.55);
+      float foamBand = smoothstep(0.38, 0.04, depth);
+      float foamN = vnoise(vWorld.xz * 2.6 + vec2(uTime * 0.35, -uTime * 0.15));
+      float foamN2 = vnoise(vWorld.xz * 6.5 - vec2(uTime * 0.5, uTime * 0.2));
+      float foam = foamBand * smoothstep(0.62, 0.95, foamN * 0.65 + foamN2 * 0.35);
+      base = mix(base, vec3(0.52, 0.60, 0.70), foam * 0.38);
       waterFoam = foam;
     }
     if (mat == 3) { // plaster: grain, hairline cracks, rain stains, moss foot
@@ -209,6 +208,19 @@ void main() {
       base *= 0.88 + nd * 0.24 + (nd2 - 0.5) * 0.16 * nearF;
       base = mix(base, base * vec3(0.72, 1.12, 0.82), smoothstep(0.55, 0.9, nd) * 0.35);
     }
+    if (mat == 1) { // steep faces become layered rock, never smooth blue
+      float steep = smoothstep(0.97, 0.72, N.y);
+      if (steep > 0.01) {
+        vec3 rockTex = texture(uTexRock, vec2(vWorld.x + vWorld.z, vWorld.y * 1.6) * 0.30).rgb;
+        float strata = 0.82 + 0.30 * vnoise(vec2(vWorld.y * 1.15, (vWorld.x + vWorld.z) * 0.08));
+        float crackN = vnoise(vWorld.xz * 1.7 + vWorld.y * 0.9);
+        vec3 rockCol = mix(vec3(0.13, 0.15, 0.20), vec3(0.34, 0.32, 0.30), rockTex.g)
+          * strata * (0.85 + crackN * 0.30);
+        rockCol = mix(rockCol, rockCol * vec3(0.55, 0.85, 0.55),
+          smoothstep(0.6, 0.9, vnoise(vWorld.xz * 0.9 + 4.0)) * 0.35);
+        base = mix(base, rockCol, steep * 0.92);
+      }
+    }
     if (mat == 1) { // soft organic cloud-noise grass, never square mosaic
       float n1 = vnoise(vWorld.xz * 0.55);
       float n2 = vnoise(vWorld.xz * 0.16 + 31.7);
@@ -234,8 +246,8 @@ void main() {
   if (mat == 2) { // grazing mirror + foam stays bright through grading
     vec3 V = normalize(uCam - vWorld);
     float fres = pow(1.0 - max(dot(V, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
-    color = mix(color, vec3(0.34, 0.40, 0.60), fres * 0.38);
-    color = mix(color, vec3(0.72, 0.79, 0.88), waterFoam * 0.35);
+    color = mix(color, vec3(0.20, 0.26, 0.42), fres * 0.30);
+    color = mix(color, vec3(0.55, 0.62, 0.72), waterFoam * 0.22);
   }
   // Warm pools: stone lamps reach 11 m, towers 42 m (radii arrive per beacon).
   // Two-layer falloff: a broad golden wash plus a bright heart, so lit ground
@@ -298,7 +310,7 @@ void main() {
     smoothstep(0.12, 0.75, lum));
   float wAlpha = mat == 2
     ? clamp(vGlow * (0.35 + 0.75 * smoothstep(0.0, 1.8, vColor.r * 4.2))
-        + waterFoam * 0.55, 0.0, 0.96)
+        + waterFoam * 0.30, 0.0, 0.96)
     : uAlpha;
   fragColor = vec4(graded, wAlpha);
 }`;
