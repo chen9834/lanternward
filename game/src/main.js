@@ -4,7 +4,7 @@ import {
   START, TOWERS, LAMPS, terrainHeight, routePoint, groundHeight, bridgeGroundY,
 } from './layout.js';
 import {
-  MeshBuilder, buildStaticWorld, buildLitParts, buildWater, buildPlayer, C, hex,
+  MeshBuilder, buildStaticWorld, buildLitParts, buildWater, buildPlayer, hex,
   SMOKE_SPOTS, HOUSE_SPOTS, COLLIDERS, LIT_COLLIDERS,
 } from './geometry.js';
 import {
@@ -175,8 +175,6 @@ let camPitch = 0.32;
 // Smoothed camera state (lagged follow; snapped on reset / first frame).
 let camYawSm = START.heading;
 let camPitchSm = 0.32;
-let camEyeSm = null;
-let camTargetSm = null;
 let frameDt = 1 / 60;
 // Render interpolation between 120 Hz sim states: at a 75 Hz panel the
 // raw sim position advances 1-2 substeps alternately per frame, which
@@ -213,15 +211,6 @@ function litCount() {
     towers: state.towers.filter(Boolean).length,
     lamps: state.lamps.filter(Boolean).length,
   };
-}
-function nearestTower() {
-  let best = null;
-  TOWERS.forEach((t, i) => {
-    if (state.towers[i]) return;
-    const d = Math.hypot(player.x - t.x, player.z - t.z);
-    if (!best || d < best.d) best = { tower: t, d };
-  });
-  return best;
 }
 // Next objective in route order (lamp or tower, whichever comes first
 // unlit) — the single target every guidance cue points at.
@@ -456,7 +445,6 @@ function resetGame(reason = 'api') {
   player.onBridge = false;
   player.groundY = terrainHeight(player.x, player.z);
   camYawSm = START.heading; camPitchSm = 0.32;
-  camEyeSm = null; camTargetSm = null;
   questState.bridge = 'open'; questState.bell = 'open';
   banner = ''; bannerUntil = 0; igniteFx = null;
   trailHistory.length = 0;

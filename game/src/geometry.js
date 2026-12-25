@@ -735,7 +735,6 @@ function buildBridge(mb) {
   }
   // Abutment wing walls flaring into the banks at both ends.
   for (const end of [-15, 15]) {
-    const wx = cx + end * cos, wz = cz - end * sin;
     for (const sgn of [1, -1]) {
       for (let k = 0; k < 3; k++) {
         const along = end + Math.sign(end) * (1.2 + k * 1.7);
