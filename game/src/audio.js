@@ -1,6 +1,7 @@
 // Sound for LANTERNWARD: generated asset loops (valley ambience + lantern
 // theme, tools/generate_assets.py) under synthesised wind, bells and gong.
 // Local files only, no network.
+import { mulberry32, WORLD_SEED } from './seed.js';
 let ctx = null;
 let windGain = null;
 
@@ -13,8 +14,9 @@ export function startAudio() {
   const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   let last = 0;
+  const rand = mulberry32(WORLD_SEED + 777); // deterministic wind noise
   for (let i = 0; i < len; i++) {
-    const white = Math.random() * 2 - 1;
+    const white = rand() * 2 - 1;
     last = (last + 0.02 * white) / 1.02;
     data[i] = last * 3.2;
   }

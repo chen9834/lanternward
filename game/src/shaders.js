@@ -126,7 +126,7 @@ void main() {
       + (nrm.b - 0.5) * (0.18 + nearF * 0.22);
     // Texture carries the surface; vertex colour keeps the dusk palette.
     if (mat == 5 || mat == 9) tex = mix(vec3(0.42), tex, 0.46); // soft: no grid print-through
-    float texMix = (mat == 1 ? 0.52 : mat == 9 ? 0.48 : 0.72) + nearF * 0.20;
+    float texMix = (mat == 1 ? 0.40 : mat == 9 ? 0.48 : 0.72) + nearF * 0.20;
     base = mix(base, tex * (0.34 + base * 0.82), texMix) * bump;
     if (mat == 2) { // river v6.5: flow streaks + layered reflection/foam
       // vColor.r = normalised depth, vColor.g = shore distance (geometry).
@@ -309,8 +309,8 @@ void main() {
       base *= 1.0 + ((speck - 0.5) * 0.36 + (patch2 - 0.5) * 0.32)
         * nearF * grassF;
       float lum1 = dot(base, vec3(0.299, 0.587, 0.114));
-      base = mix(base, vec3(lum1) * vec3(0.88, 1.02, 1.10),
-        0.38 * grassF);
+      base = mix(base, vec3(lum1) * vec3(0.82, 1.06, 0.98),
+        0.16 * grassF); // keep the meadow saturated, never washed to snow
     }
   }
   // Baked valley light map warms ground near the beacon route.
@@ -322,8 +322,8 @@ void main() {
   // Cold dusk ambient with a faint warm bounce from the ember horizon.
   // Rock keeps a near-neutral grade: the full cold grade re-blued the
   // canyon walls into smooth blue-grey (v6.4 residual defect).
-  vec3 gradeMul = mix(vec3(0.96, 1.03, 1.16), vec3(1.04, 1.00, 1.08), rockF); // never royal blue
-  vec3 coldAdd = mix(vec3(0.105, 0.145, 0.205) * 0.30,
+  vec3 gradeMul = mix(vec3(0.94, 1.05, 1.08), vec3(1.04, 1.00, 1.08), rockF); // never royal blue
+  vec3 coldAdd = mix(vec3(0.075, 0.115, 0.150) * 0.30,
     vec3(0.045, 0.052, 0.075), rockF);
   if (mat == 2) { // water: neutral grade, never saturated royal blue
     gradeMul = vec3(1.02, 1.04, 1.06);
@@ -382,7 +382,7 @@ void main() {
   float dist = distance(uCam, vWorld);
   float fog = smoothstep(110.0, 380.0, dist);
   float litFog = clamp(uBeacons[10].w + uBeacons[11].w + uBeacons[12].w, 0.0, 1.0);
-  color = mix(color, mix(vec3(0.24, 0.31, 0.44), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.58); // cold fog #1f2e4d, lit #6b4a42
+  color = mix(color, mix(vec3(0.24, 0.31, 0.44), vec3(0.48, 0.33, 0.28), litFog * 0.55), fog * 0.46); // cold fog #1f2e4d, lit #6b4a42
   // Brightness floor: cold ground keeps its indigo body; rock floor is
   // neutral so strata seams stay dark instead of lifting to blue.
   vec3 floorCol = mix(base * vec3(0.46, 0.56, 0.66) + vec3(0.070, 0.090, 0.115),
@@ -401,9 +401,9 @@ void main() {
   // Colour grade: gentle saturation + split-tone (cool shadows, warm
   // highlights) for a polished dusk look, then the brightness lift.
   vec3 graded = mat == 2 ? color * 1.10 + vec3(0.006, 0.009, 0.014)
-    : color * 1.13 + vec3(0.010, 0.013, 0.022);
+    : color * 1.21 + vec3(0.012, 0.015, 0.022);
   float lum = dot(graded, vec3(0.299, 0.587, 0.114));
-  graded = mix(vec3(lum), graded, mat == 2 ? 0.82 : 1.04);
+  graded = mix(vec3(lum), graded, mat == 2 ? 0.82 : 1.14); // saturated dusk
   graded += mix(vec3(-0.012, 0.004, 0.030), vec3(0.030, 0.012, -0.018),
     smoothstep(0.12, 0.75, lum));
   float wAlpha = mat == 2

@@ -335,8 +335,8 @@ const SHOTS = {
     lamps: [true, true, true, true, true, true, true, true, true, false],
     villages: [true, true, false],
     player: { x: -34, z: 14, heading: 1.256, sailUp: true },
-    cam: { back: 11.5, side: -5.5, up: 4.2, ahead: 46, lookUp: 8 },
-    playerScale: 1.85,
+    cam: { back: 10, side: -4.2, up: 3.6, ahead: 40, lookUp: 6.5 },
+    playerScale: 1.6,
     task: { title: '点燃青崖主塔', sub: '2/3 · 133m · 石灯 9/10' },
     title: true, tutorial: false, banner: '',
   },
@@ -354,7 +354,7 @@ const SHOTS = {
     lamps: [true, true, true, true, true, true, true, false, false, false],
     villages: [true, true, false],
     player: { x: -20, z: 18, heading: 0.78, sailUp: true },
-    cam: { back: 13, side: 6, up: 6.5, ahead: 34, lookUp: 7 },
+    cam: { back: 11, side: 8.5, up: 5.2, ahead: 30, lookUp: 5.5 },
     task: { title: '烽火已燃 · 2/3', sub: '新航道开启 · 青崖主塔 133m' },
     title: false, tutorial: false, banner: '',
     fx: { tower: 1, age: 0.55 },
@@ -364,7 +364,7 @@ const SHOTS = {
     lamps: new Array(10).fill(true),
     villages: [true, true, true],
     player: { x: 66, z: 54, heading: -0.5, sailUp: true },
-    cam: { abs: [92, 76, 116], look: [-16, 4, -12] }, // ~22 deg panorama pitch
+    cam: { abs: [96, 66, 108], look: [-2, 6, -14] }, // closer than v6.8, all 3 towers in frame
     task: { title: '山谷重明', sub: '3/3 · 石灯 10/10' },
     title: true, tutorial: false, banner: '山谷重明 · 3/3',
   },

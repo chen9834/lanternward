@@ -182,10 +182,10 @@ function terrainColor(x, z, h) {
   const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
   const patch = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(z * 0.06) * 2.2)
     * Math.cos(z * 0.038 - x * 0.02);
-  let color = mixc(hex(0x39586a), hex(0x41656e), patch * 0.55); // desaturated teal-grey meadow (never royal blue)
-  color = mixc(color, hex(0x4a5c72), (h - 14) / 24);            // cold high ground
-  color = mixc(color, hex(0x494c55), (slope - 0.35) / 1.3);       // exposed rock, dark neutral
-  color = mixc(color, hex(0xb9c8e4), (h - 48) / 16);            // snow line
+  let color = mixc(hex(0x27503f), hex(0x34634a), patch * 0.6); // deep teal-green dusk meadow, saturated (never pale snow, never royal blue)
+  color = mixc(color, hex(0x37586a), (h - 16) / 26);            // cold high ground, kept dark
+  color = mixc(color, hex(0x42454e), (slope - 0.35) / 1.3);       // exposed rock, dark neutral
+  color = mixc(color, hex(0x9fb4d8), (h - 57) / 14);            // snow only on the highest ridge
   const riverDist = Math.abs(z - riverZ(x));
   if (riverDist < 13) { // wet pebble riverbed under the transparent water
     const wet = Math.min(1, Math.max(0, (waterYAt(x) + 0.9 - h) / 2.4));
@@ -306,7 +306,12 @@ function buildRoute(mb, litLamps) {
     const steps = Math.max(2, Math.floor(len / 0.9));
     for (let k = 0; k < steps; k++) {
       const t = k / steps;
-      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      // Gentle S-meander inside each segment (zero at the lamp/tower
+      // nodes) so the ribbon reads as a walked pilgrim path, not a
+      // ruler-straight stripe painted across the valley.
+      const sway = Math.sin(t * Math.PI) * Math.sin(len * 0.32 + i * 1.7) * 1.15;
+      const x = ax + (bx - ax) * t + ((bz - az) / len) * sway;
+      const z = az + (bz - az) * t - ((bx - ax) / len) * sway;
       samples.push({ x, z, seg: i, dx: (bz - az) / len, dz: -(bx - ax) / len,
         y: terrainHeight(x, z) + 0.30 }); // route hugs ground, never deck pipe
     }
@@ -334,10 +339,10 @@ function buildRoute(mb, litLamps) {
     const a = samples[i], b = samples[i + 1];
     const litSeg = a.seg <= litLamps + 2;
     if (!litSeg && i % 4 >= 2) continue; // dim thread = dotted guide, no pipe
-    const wdt = litSeg ? 0.46 : 0.15;
+    const wdt = litSeg ? 0.30 : 0.12; // slender thread, not a road stripe
     const col = litSeg ? hex(0xd47324) : hex(0x6a6a72); // dim warm-grey thread
     const edge = col.map((v) => v * 0.30);
-    const glow = litSeg ? 0.30 : 0.10;
+    const glow = litSeg ? 0.26 : 0.10;
     // Corner heights hug terrain individually: centre-height ribbons
     // became vertical blue walls/pipes across slopes and the gorge.
     const gy = (x, z) => terrainHeight(x, z) + 0.30;
@@ -353,11 +358,11 @@ function buildRoute(mb, litLamps) {
       col, edge, edge, col, glow, 0);
     if (litSeg) {
       mb.quad(
-        [a.x - a.dx * 0.19, a.y + 0.08, a.z - a.dz * 0.19],
-        [a.x + a.dx * 0.19, a.y + 0.08, a.z + a.dz * 0.19],
-        [b.x + b.dx * 0.19, b.y + 0.08, b.z + b.dz * 0.19],
-        [b.x - b.dx * 0.19, b.y + 0.08, b.z - b.dz * 0.19],
-        hex(0xffb338), 0.62, 1);
+        [a.x - a.dx * 0.09, a.y + 0.08, a.z - a.dz * 0.09],
+        [a.x + a.dx * 0.09, a.y + 0.08, a.z + a.dz * 0.09],
+        [b.x + b.dx * 0.09, b.y + 0.08, b.z + b.dz * 0.09],
+        [b.x - b.dx * 0.09, b.y + 0.08, b.z - b.dz * 0.09],
+        hex(0xffb338), 0.55, 1);
     }
   }
 }
@@ -455,6 +460,19 @@ export const COLLIDERS = [];
 export const LIT_COLLIDERS = [];
 let colliderSink = COLLIDERS;
 
+// Talus ring: half-buried boulders banked against a house foundation on
+// every side, so a house on a steep pad reads as built into the slope
+// instead of hovering over a sheer stone box.
+function buildTalus(mb, at, fw, fd) {
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.26;
+    const [px, pz] = at(Math.cos(a) * (fw + 0.55), Math.sin(a) * (fd + 0.55));
+    const r = 0.62 + 0.3 * Math.abs(Math.sin(i * 2.39));
+    mb.sphere(px, terrainHeight(px, pz) + r * 0.18, pz, r,
+      i % 2 ? C.rock : C.stoneDark, 0, -1, 0.66);
+  }
+}
+
 function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
   const y = terrainHeight(x, z);
   const w = 6 * scale, d = 5 * scale, h = 3.4 * scale;
@@ -501,6 +519,7 @@ function buildHouse(mb, x, z, yaw, scale, windowsLit, rand) {
     mb.box(px, terrainHeight(px, pz) + 0.02, pz, w / 6.0, 0.34, 1.25,
       (i + (sz > 0 ? 1 : 0)) % 2 ? C.rock : C.stoneDark, 0, yaw);
   }
+  buildTalus(mb, at, fw, fd);
   const wallY = floorY + 0.35;
   const wallCol = rand() > 0.5 ? C.wall : hex(0xcbb894);
   mb.box(x, wallY + h / 2, z, w, h, d, wallCol, 0, yaw);
@@ -758,6 +777,19 @@ function buildBridge(mb) {
     mb.box(wx, (pierBottom + 12) / 2, wz, 3.4, 12 - pierBottom, 5.0,
       C.stoneDark, 0, yaw);
     mb.box(wx, pierBottom + 0.8, wz, 4.4, 1.6, 6.0, C.rock, 0, yaw);
+    // Talus boulders banked around both abutments: the arch lands in a
+    // scree slope on each bank, never on a bare floating pier face.
+    for (const sgn of [1, -1]) {
+      for (let k = 0; k < 4; k++) {
+        const along = end + Math.sign(end) * (0.6 + k * 1.35);
+        const out = sgn * (3.1 + (k % 2) * 0.9);
+        const px2 = cx + along * cos + out * sin;
+        const pz2 = cz - along * sin + out * cos;
+        const r = 0.75 + 0.35 * Math.abs(Math.sin(k * 1.9 + sgn));
+        mb.sphere(px2, terrainHeight(px2, pz2) + r * 0.15, pz2, r,
+          k % 2 ? C.stoneDark : C.rock, 0, -1, 0.64);
+      }
+    }
   }
 }
 
@@ -802,8 +834,12 @@ function buildNature(mb) {
       if (Math.hypot(x - rx, z - rz) < 17) { nearRoute = true; break; }
     }
     if (nearRoute) continue;
-    const clearSpots = [[42, 2], [68, -12], [-24, 8], [-12, 20], [-4, 10], [54, 62], [66, 54]];
-    if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) continue;
+    const clearSpots = [[42, 2], [68, -12], [-24, 8], [-12, 20], [-4, 10], [54, 62], [66, 54],
+      [-46, 16], [-40, 11]]; // cover camera eye + right foreground: no giant cut-edge pine
+    if (clearSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 15)) {
+      rand(); rand(); // keep the seeded stream identical past the clearing
+      continue;
+    }
     const s = 0.62 + rand() * 0.95;
     rand(); // keep the seeded stream identical to earlier versions
     colliderSink.push({ x, z, r: 0.8 * s + 0.15 });
@@ -860,7 +896,7 @@ function buildNature(mb) {
     const rx = Math.cos(ang) * 265, rz = Math.sin(ang) * 185;
     const h = 46 + rand() * 42;
     mb.cone(rx, -2, rz, 44 + rand() * 30, h, hex(0x22304f), 0, 6);
-    mb.cone(rx, h - 11, rz, 10, 11, hex(0xaebfdd), 0, 6);
+    mb.cone(rx, h - 9, rz, 7.5, 9, hex(0x8fa3c8), 0, 6);
   }
 }
 
@@ -885,7 +921,7 @@ function buildForeground(mb) {
       0.42, 1.25, hex(0x5d8a6a), 0, 5);
   }
   // Dark framing pines/boulders for the cover's empty lower corners.
-  for (const [x, z, s] of [[-47, 0, 1.5], [-43, 27, 1.25], [-26, 30, 1.05], [-52, 14, 1.1]]) {
+  for (const [x, z, s] of [[-50, -5, 1.0], [-46, 31, 0.9], [-26, 30, 0.95], [-56, 9, 0.8]]) {
     const h = terrainHeight(x, z);
     colliderSink.push({ x, z, r: 0.8 * s + 0.15 });
     buildPine(mb, x, h, z, s, true);
@@ -908,8 +944,8 @@ function buildForeground(mb) {
   buildLamp(mb, { x: 5.5, z: 12.5 }, true);
 }
 
-// The lamp-keeper: wide asymmetric straw hat, square oil chest on the back,
-// short forked wind-board with a triangular paper sail. No cloak anywhere.
+// The lamp-keeper: straw hat, teal robe, small rounded oil pack with red
+// straps, short forked wind-board with a triangular paper sail. No cloak.
 export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0, groundY = null) {
   const sail = sailUp === true ? 1 : sailUp === false ? 0 : sailUp || 0;
   const y = (groundY ?? groundHeight(px, pz)) + 0.55 + bob; // stateful layer: deck only when stepped on
@@ -925,41 +961,42 @@ export function buildPlayer(mb, px, pz, heading, sailUp, bob, lean = 0, groundY 
   const [mx, mz] = at(0, 0.1);
   mb.box(mx, y + 0.12, mz, 1.15, 0.14, 1.7, hex(0x8a6238), 0, heading);
   mb.box(mx, y + 0.21, mz, 0.3, 0.06, 1.7, hex(0xa03a30), 0.25, heading);
-  // Legs in a riding stance, torso, arms to the sail rope.
-  for (const side of [-0.3, 0.3]) {
-    const [lx, lz] = at(side, side > 0 ? 0.32 : -0.28);
-    mb.box(lx, y + 0.52, lz, 0.3, 0.85, 0.34, hex(0x4a3a52), 0, heading);
+  // Legs in a wide riding stance with dark boots, teal robe torso,
+  // arms reaching to the sail rope: a person first, pack second.
+  for (const side of [-0.34, 0.34]) {
+    const [lx, lz] = at(side, side > 0 ? 0.36 : -0.32);
+    mb.box(lx, y + 0.52, lz, 0.28, 0.85, 0.32, hex(0x3d3350), 0, heading);
+    const [bx3, bz3] = at(side, (side > 0 ? 0.36 : -0.32) + 0.14);
+    mb.box(bx3, y + 0.16, bz3, 0.30, 0.18, 0.52, hex(0x2c2118), 0, heading);
   }
   const lx = lean * cos, lz = -lean * sin; // carve lean shifts the rider
-  mb.sphere(px + lx, y + 1.34, pz + lz, 0.52, C.cloth, 0, -1, 1.05); // rounded torso
-  mb.box(px, y + 1.05, pz, 0.84, 0.22, 0.56, hex(0xa03a30), 0, heading);
-  for (const side of [-0.52, 0.52]) {
-    const [ax, az] = at(side, 0.34);
-    mb.box(ax, y + 1.34, az, 0.24, 0.78, 0.26, C.cloth, 0, heading + side * 0.35);
+  mb.sphere(px + lx, y + 1.36, pz + lz, 0.50, hex(0x2e5a6a), 0, -1, 1.08); // teal robe torso
+  mb.box(px, y + 1.04, pz, 0.82, 0.22, 0.54, hex(0xa03a30), 0, heading); // red sash
+  mb.sphere(px + lx, y + 1.86, pz + lz, 0.34, hex(0xa03a30), 0, -1, 0.45); // scarf ring
+  for (const side of [-0.56, 0.56]) {
+    const [ax, az] = at(side, 0.36);
+    mb.box(ax, y + 1.32, az, 0.25, 0.82, 0.27, hex(0x2e5a6a), 0, heading + side * 0.4);
+    const [hndx, hndz] = at(side * 1.12, 0.52);
+    mb.sphere(hndx, y + 0.98, hndz, 0.14, C.skin, 0); // hands on the rope
   }
-  // Square bamboo-and-wood oil chest, warm oil level glowing on its side.
-  const [cx, cz] = at(0, -0.52);
-  mb.box(cx, y + 1.42, cz, 0.72, 0.92, 0.42, hex(0x9a7038), 0, heading);
-  const [ox, oz] = at(0.38, -0.52);
-  mb.box(ox, y + 1.3, oz, 0.08, 0.55, 0.3, C.routeGold, 1.7, heading);
-  // Back face: deep timber frame + glowing oil-level slit #ffcf6b, so the
-  // chest reads as a precision lamp-oil case, never a plain brown box.
-  const [fx, fz] = at(0, -0.75);
-  mb.box(fx, y + 1.42, fz, 0.62, 0.82, 0.07, hex(0x3d2817), 0, heading);
-  const [sx2, sz2] = at(0, -0.80);
-  mb.box(sx2, y + 1.38, sz2, 0.13, 0.60, 0.05, hex(0xffcf6b), 2.1, heading);
-  for (const side of [-0.24, 0.24]) {
-    const [rx2, rz2] = at(side, -0.79);
-    mb.box(rx2, y + 1.42, rz2, 0.07, 0.74, 0.05, hex(0x5a3d2b), 0, heading);
+  // Small rounded oil pack slung low on the back with two red straps and
+  // a glowing amber gourd: luggage on a person, never a boxy house.
+  const [cx, cz] = at(0, -0.50);
+  mb.sphere(cx, y + 1.30, cz, 0.35, hex(0x8a6238), 0, -1, 1.18);
+  for (const side of [-0.20, 0.20]) {
+    const [stx, stz] = at(side, -0.42);
+    mb.box(stx, y + 1.52, stz, 0.11, 0.72, 0.30, hex(0xa03a30), 0, heading);
   }
-  const [lx2, lz2] = at(0, -0.78);
-  mb.sphere(lx2, y + 1.95, lz2, 0.21, hex(0xffb338), 1.15); // warm lantern core
-  // Head and the wide asymmetric hat with a copper bell.
-  mb.sphere(px + lx * 1.5, y + 2.04, pz + lz * 1.5, 0.30, C.skin, 0); // rounded head
+  const [gx, gz] = at(0.42, -0.44);
+  mb.sphere(gx, y + 1.22, gz, 0.19, hex(0xffb338), 0.95, -1, 1.15); // oil gourd
+  const [lx2, lz2] = at(-0.40, -0.46);
+  mb.sphere(lx2, y + 1.58, lz2, 0.17, hex(0xffcf6b), 1.5); // hand lantern core
+  // Head and the straw hat (kept narrow so it never reads as a roof).
+  mb.sphere(px + lx * 1.5, y + 2.06, pz + lz * 1.5, 0.32, C.skin, 0); // rounded head
   const [hx, hz] = at(0.1, 0.04);
-  mb.cone(hx, y + 2.20, hz, 0.88, 0.36, C.hat, 0, 14);
-  mb.sphere(hx, y + 2.30, hz, 0.34, C.hat, 0, -1, 0.62); // domed crown
-  const [bx2, bz2] = at(0.82, 0.1);
+  mb.cone(hx, y + 2.22, hz, 0.70, 0.34, C.hat, 0, 14);
+  mb.sphere(hx, y + 2.32, hz, 0.30, C.hat, 0, -1, 0.62); // domed crown
+  const [bx2, bz2] = at(0.66, 0.1);
   mb.box(bx2, y + 2.1, bz2, 0.14, 0.2, 0.14, C.routeGold, 1.2, heading);
   // Mast and triangular paper sail; furled low when not sprinting.
   const [mastX, mastZ] = at(0, 0.72);
